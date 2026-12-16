@@ -13,7 +13,7 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLPeerUnverifiedException
 
-class AiRouterProvider(private val sites: List<String>) : MainAPI() {
+class AiRouterProvider(private val sites: List<String>, private val cookie: String) : MainAPI() {
     override var name = "AiRouter"
     override var lang = "pl"
     override var mainUrl = sites.firstOrNull()?.let { if (it.startsWith("http")) it else "https://$it/" } ?: ""
@@ -50,7 +50,7 @@ class AiRouterProvider(private val sites: List<String>) : MainAPI() {
     // bezpieczne wywołanie app.get z czytelnym logowaniem
     private suspend fun safeGet(url: String, referer: String? = null, headers: Map<String, String> = emptyMap()): org.jsoup.nodes.Document? {
         return try {
-            app.get(url, referer = referer, headers = headers, interceptor = interceptor).document
+            app.get(url, referer = referer, headers = headers + (if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap()), interceptor = interceptor).document
         } catch (e: UnknownHostException) {
             Log.w("AiRouter", "NXDOMAIN: $url"); null
         } catch (e: SocketTimeoutException) {
@@ -81,7 +81,7 @@ class AiRouterProvider(private val sites: List<String>) : MainAPI() {
             var worked = false
             for (t in templates) {
                 try {
-                    val doc = app.get("$base$t$q", interceptor = interceptor).document
+                    val doc = app.get("$base$t$q", headers = if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap(), interceptor = interceptor).document
                     val hits = doc.select("article, div.post, div.item, a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]")
                     if (hits.isNotEmpty()) {
                         hits.forEach { el ->
@@ -184,7 +184,7 @@ class AiRouterProvider(private val sites: List<String>) : MainAPI() {
             Log.w("AiRouter", "maxvod: brak iframe w $movieUrl"); return false
         }
         val playerUrl = if (iframe.startsWith("http")) iframe else mainUrl.trimEnd('/') + iframe
-        val playerHtml = try { app.get(playerUrl, referer = movieUrl, interceptor = interceptor).text }
+        val playerHtml = try { app.get(playerUrl, referer = movieUrl, headers = if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap(), interceptor = interceptor).text }
         catch (e: Exception) { Log.w("AiRouter", "maxvod player: ${e.message}"); return false }
         val sourcesMatch = Regex("SOURCES\\s*=\\s*(\\[[^\\]]+\\])").find(playerHtml) ?: run {
             Log.w("AiRouter", "maxvod: brak SOURCES w $playerUrl"); return false
@@ -200,14 +200,14 @@ class AiRouterProvider(private val sites: List<String>) : MainAPI() {
             try {
                 val apiResp = app.get(
                     mainUrl.trimEnd('/') + "/api/player/url/$uuid",
-                    referer = playerUrl,
+                    referer = playerUrl, headers = if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap(),
                     headers = mapOf("Accept" to "application/json", "X-Requested-With" to "XMLHttpRequest"),
                     interceptor = interceptor
                 ).text
                 val playPath = org.json.JSONObject(apiResp).optString("url")
                 if (playPath.isNotBlank()) {
                     val playUrl = if (playPath.startsWith("http")) playPath else mainUrl.trimEnd('/') + playPath
-                    val playHtml = app.get(playUrl, referer = playerUrl, interceptor = interceptor).text
+                    val playHtml = app.get(playUrl, referer = playerUrl, headers = if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap(), interceptor = interceptor).text
                     Regex("url=['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE).find(playHtml)?.let { mr ->
                         val stream = mr.groupValues[1]
                         if (stream.startsWith("http")) {

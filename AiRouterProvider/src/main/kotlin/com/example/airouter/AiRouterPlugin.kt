@@ -13,7 +13,8 @@ class AiRouterPlugin : Plugin() {
     override fun load(context: Context) {
         val prefs = context.getSharedPreferences("airouter_prefs", Context.MODE_PRIVATE)
         val sites = (prefs.getString("site", "") ?: "").split(";").map { it.trim() }.filter { it.isNotBlank() }
-        registerMainAPI(AiRouterProvider(sites))
+        val cookie = prefs.getString("cookie", "") ?: ""
+        registerMainAPI(AiRouterProvider(sites, cookie))
         openSettings = { ctx -> showSettingsDialog(ctx) }
     }
 
@@ -28,6 +29,11 @@ class AiRouterPlugin : Plugin() {
             setText(prefs.getString("site", ""))
         }
         layout.addView(etSite)
+        val etCookie = EditText(context).apply {
+            hint = "Cookie (z przeglądarki po zalogowaniu)"
+            setText(prefs.getString("cookie", ""))
+        }
+        layout.addView(etCookie)
         val dialog = AlertDialog.Builder(context)
             .setTitle("AiRouter - Ustawienia")
             .setView(layout)
@@ -36,11 +42,12 @@ class AiRouterPlugin : Plugin() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val value = etSite.text.toString().trim()
-                prefs.edit().putString("site", value).apply()
-                val sites = value.split(";").map { it.trim() }.filter { it.isNotBlank() }
-                registerMainAPI(AiRouterProvider(sites))
-                Toast.makeText(context, "Zapisano ${sites.size} stron", Toast.LENGTH_SHORT).show()
+                val siteValue = etSite.text.toString().trim()
+                val cookieValue = etCookie.text.toString().trim()
+                prefs.edit().putString("site", siteValue).putString("cookie", cookieValue).apply()
+                val sites = siteValue.split(";").map { it.trim() }.filter { it.isNotBlank() }
+                registerMainAPI(AiRouterProvider(sites, cookieValue))
+                Toast.makeText(context, "Zapisano ${sites.size} stron + cookie", Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
             }
         }
