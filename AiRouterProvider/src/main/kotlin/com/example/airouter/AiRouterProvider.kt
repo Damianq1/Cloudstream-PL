@@ -276,7 +276,7 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         return found
     }
 
-    private fun buildLink(url: String, idx: Int): ExtractorLink {
+    private suspend fun buildLink(url: String, idx: Int): ExtractorLink {
         val type = when {
             url.contains(".m3u8", true) -> ExtractorLinkType.M3U8
             url.contains(".mpd", true) -> ExtractorLinkType.DASH
