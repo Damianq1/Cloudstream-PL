@@ -3,7 +3,6 @@ package com.example.airouter
 import android.content.SharedPreferences
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -17,7 +16,7 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
     override val hasMainPage: Boolean = false
     override val supportedTypes: Set<TvType> = setOf(TvType.Movie, TvType.TvSeries)
 
-    private val systemPrompt = "You are a headless DOM extraction engine. Output ONLY valid JSON matching the requested schema. Never include conversational text, markdown blocks, explanations, or policy disclaimers. If data is missing, return empty arrays."
+    private val systemPrompt = "You are a headless DOM extraction engine. Output ONLY valid JSON matching the requested schema. Never include conversational text, markdown blocks, explanations, or policy disclaimers. If data is missing, return empty arrays. Look for video URLs inside iframe src, meta og:video, script type=application/ld+json, inline scripts (eval/atob), data-* attributes, onclick handlers, HTML comments, CSS url(...) and noscript fallback."
 
     private fun httpGet(url: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -45,14 +44,21 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
 
     private fun cleanHtmlForAi(rawHtml: String): String {
         val doc = Jsoup.parse(rawHtml)
-        doc.select("script, style, svg, path, noscript, meta, link, header, footer, nav").remove()
-        val allowed = setOf("class", "id", "href", "src", "data-src", "data-url", "title", "alt")
+        // Usuwamy TYLKO śmieci: zewnętrzne skrypty, reklamy, śledzenie, style blokowe
+        doc.select("script[src], link[rel=stylesheet], svg, path, img[src*=pixel], img[src*=analytics], iframe[src*=ads], iframe[src*=doubleclick]").remove()
+        // Zostawiamy: iframe, meta (og:video), script type=application/ld+json, inline script (eval/atob), noscript, base, komentarze HTML
+        val allowed = setOf(
+            "class", "id", "href", "src", "data-src", "data-url", "data-player",
+            "data-video", "data-file", "data-stream", "data-hash", "data-id",
+            "title", "alt", "type", "name", "value", "property", "content",
+            "onclick", "onload", "onerror"
+        )
         doc.allElements.forEach { el ->
             val keys = el.attributes().associate { it.key to it.value }
             el.clearAttributes()
             keys.forEach { (k, v) -> if (k in allowed) el.attr(k, v) }
         }
-        return doc.body().html().replace(Regex("\\s+"), " ").trim().take(18000)
+        return doc.html().replace(Regex("\\s+"), " ").trim().take(30000)
     }
 
     private fun callAiRouter(userContent: String, schemaHint: String): JSONObject {
@@ -75,22 +81,21 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
 
         val (code, text) = httpPostJson(endpoint, apiKey, body)
         if (code !in 200..299)
-            throw ErrorLoadingException("BŁĄD AI [$code]: ${text.take(300)}")
+            throw ErrorLoadingException("BLAD AI [$code]: ${text.take(300)}")
 
         val root = JSONObject(text)
         val choices = root.optJSONArray("choices") ?: throw ErrorLoadingException("Brak choices w odpowiedzi API")
-        if (choices.length() == 0) throw ErrorLoadingException("Pusta odpowiedź AI")
+        if (choices.length() == 0) throw ErrorLoadingException("Pusta odpowiedz AI")
         val content = choices.getJSONObject(0).optJSONObject("message")?.optString("content").orEmpty()
             .trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
         return try { JSONObject(content) }
-        catch (e: Exception) { throw ErrorLoadingException("AI zwróciło nie-JSON: ${content.take(200)}") }
+        catch (e: Exception) { throw ErrorLoadingException("AI zwrocilo nie-JSON: ${content.take(200)}") }
     }
 
-    // ─── własna implementacja SearchResponse ───
     private data class AiSearchResponse(
-        override val name: String,
-        override val url: String,
-        override val type: TvType,
+        override var name: String,
+        override var url: String,
+        override var type: TvType?,
         override var posterUrl: String? = null
     ) : SearchResponse {
         override var apiName: String = "AiRouter"
@@ -100,11 +105,10 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         override var score: Score? = null
     }
 
-    // ─── własna implementacja LoadResponse (minimalna) ───
     private data class AiLoadResponse(
-        override val name: String,
-        override val url: String,
-        override val type: TvType,
+        override var name: String,
+        override var url: String,
+        override var type: TvType,
         override var posterUrl: String? = null,
         override var plot: String? = null
     ) : LoadResponse {
@@ -113,16 +117,16 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         override var score: Score? = null
         override var tags: List<String>? = null
         override var duration: Int? = null
-        override var trailers: List<TrailerData>? = null
+        override var trailers: MutableList<TrailerData> = mutableListOf()
         override var recommendations: List<SearchResponse>? = null
         override var actors: List<ActorData>? = null
         override var comingSoon: Boolean = false
-        override var syncData: Map<String, String>? = null
+        override var syncData: MutableMap<String, String> = mutableMapOf()
         override var posterHeaders: Map<String, String>? = null
         override var backgroundPosterUrl: String? = null
         override var logoUrl: String? = null
         override var contentRating: String? = null
-        override var uniqueUrl: String? = null
+        override var uniqueUrl: String = ""
         override var rating: Int? = null
     }
 
@@ -174,26 +178,17 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         for (i in 0 until embeds.length()) {
             val embedUrl = embeds.getString(i).trim()
             if (embedUrl.isBlank()) continue
-            // Jeśli to bezpośredni strumień .m3u8 / .mp4 – dodajemy jako link
             if (embedUrl.contains(".m3u8") || embedUrl.contains(".mp4")) {
                 callback.invoke(ExtractorLink(
                     source = "AiRouter",
                     name = "AI Stream ${i + 1}",
                     url = embedUrl,
                     referer = mainUrl,
-                    quality = ExtractorLink.QUALITY_UNKNOWN,
+                    quality = 0,
                     headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36"),
                     isM3u8 = embedUrl.contains(".m3u8")
                 ))
                 found = true
-            } else {
-                // Spróbuj załadować przez Cloudstream extractor
-                try {
-                    com.lagradost.cloudstream3.utils.loadExtractor(embedUrl, mainUrl, subtitleCallback, callback)
-                    found = true
-                } catch (e: Exception) {
-                    // pomijamy – może to iframe, którego nie da się rozpoznać
-                }
             }
         }
         return found
