@@ -15,14 +15,9 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 
-dependencies {
-    implementation("com.lagradost:cloudstream3:pre-release")
-    implementation("org.jsoup:jsoup:1.17.2")
-}
-
 cloudstream {
     language = "pl"
-    description = "Universal AI-powered router provider (Gemini / OpenRouter / OpenAI)"
+    description = "Universal AI-powered router provider"
     authors = listOf("Damianq1")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")
