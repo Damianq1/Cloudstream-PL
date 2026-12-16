@@ -26,8 +26,6 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         }
     }
 
-    private val systemPrompt = "You are a headless DOM extraction engine. Output ONLY valid JSON matching the requested schema. Never include conversational text, markdown blocks, explanations, or policy disclaimers. If data is missing, return empty arrays. Look for video URLs inside iframe src, meta refresh, meta og:video, script type=application/ld+json, inline scripts (eval/atob), SOURCES arrays, data-* attributes, onclick handlers, HTML comments, CSS url(...) and noscript fallback."
-
     private fun httpGet(url: String, referer: String? = null, extraHeaders: Map<String, String> = emptyMap()): String {
         var attempt = 0
         while (true) {
@@ -51,112 +49,7 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         }
     }
 
-    private fun httpPostJson(url: String, apiKey: String, body: String): Pair<Int, String> {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.connectTimeout = 30000
-        conn.readTimeout = 60000
-        conn.doOutput = true
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.setRequestProperty("Authorization", "Bearer $apiKey")
-        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream?.bufferedReader()?.use(BufferedReader::readText) ?: ""
-        return code to text
-    }
-
-    private fun cleanHtmlForAi(rawHtml: String): String {
-        val doc = Jsoup.parse(rawHtml)
-        doc.select("script[src], link[rel=stylesheet], svg, path, img[src*=pixel], img[src*=analytics], iframe[src*=ads], iframe[src*=doubleclick]").remove()
-        val allowed = setOf(
-            "class", "id", "href", "src", "data-src", "data-url", "data-player",
-            "data-video", "data-file", "data-stream", "data-hash", "data-id",
-            "title", "alt", "type", "name", "value", "property", "content",
-            "onclick", "onload", "onerror"
-        )
-        doc.allElements.forEach { el ->
-            val keys = el.attributes().associate { it.key to it.value }
-            el.clearAttributes()
-            keys.forEach { (k, v) -> if (k in allowed) el.attr(k, v) }
-        }
-        return doc.html().replace(Regex("\\s+"), " ").trim().take(30000)
-    }
-
-    private fun callAiRouter(userContent: String, schemaHint: String): JSONObject {
-        val pauseUntil = prefs.getLong("pause_until", 0)
-        if (System.currentTimeMillis() < pauseUntil) {
-            val left = ((pauseUntil - System.currentTimeMillis()) / 60000).toInt()
-            throw ErrorLoadingException("AI paused, left ${left} min")
-        }
-        val endpoint = prefs.getString("endpoint", "").orEmpty()
-        val apiKey = prefs.getString("apikey", "").orEmpty()
-        val model = prefs.getString("model", "gemini-3.5-flash").orEmpty()
-        if (endpoint.isBlank() || apiKey.isBlank())
-            throw ErrorLoadingException("Brak konfiguracji: ustaw Endpoint i API Key w ustawieniach wtyczki.")
-
-        val userMessage = "Extract data from the following HTML and return JSON matching this schema: $schemaHint\n\nHTML:\n$userContent"
-        val body = JSONObject().apply {
-            put("model", model)
-            put("temperature", 0.0)
-            put("response_format", JSONObject().put("type", "json_object"))
-            put("messages", JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", systemPrompt))
-                put(JSONObject().put("role", "user").put("content", userMessage))
-            })
-        }.toString()
-
-        var code = 0
-        var text = ""
-        var attempts = 0
-        while (true) {
-            val (c, t) = httpPostJson(endpoint, apiKey, body)
-            code = c
-            text = t
-            if (code == 429 && attempts < 2) {
-                attempts++
-                Thread.sleep(60000)
-                continue
-            }
-            break
-        }
-        if (code == 429) {
-            val until = System.currentTimeMillis() + 3 * 60 * 60 * 1000L
-            prefs.edit().putLong("pause_until", until).apply()
-            throw ErrorLoadingException("BLAD AI [429]: limit wyczerpany, AI wstrzymane na 3h")
-        }
-        if (code !in 200..299)
-            throw ErrorLoadingException("BLAD AI [$code]: ${text.take(300)}")
-
-        val root = JSONObject(text)
-        val choices = root.optJSONArray("choices") ?: throw ErrorLoadingException("Brak choices w odpowiedzi API")
-        if (choices.length() == 0) throw ErrorLoadingException("Pusta odpowiedz AI")
-        val content = choices.getJSONObject(0).optJSONObject("message")?.optString("content").orEmpty()
-            .trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        return try { JSONObject(content) }
-        catch (e: Exception) { throw ErrorLoadingException("AI zwrocilo nie-JSON: ${content.take(200)}") }
-    }
-
     private val streamDirectRegex = Regex("""https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mpd|ts)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
-
-    private fun extractByPatterns(html: String): List<String> {
-        val out = LinkedHashSet<String>()
-        val patterns = listOf(
-            Regex("""url=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
-            Regex("""<meta[^>]+property=['"]og:video[^'"]*['"][^>]+content=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
-            Regex("""<iframe[^>]+src=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
-            Regex("""(?:file|source|src)\s*[:=]\s*['"](https?://[^'"]+)['"]""", RegexOption.IGNORE_CASE),
-            Regex("""data-(?:src|video|player|file|stream|url)\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
-        )
-        patterns.forEach { regex ->
-            regex.findAll(html).forEach { m ->
-                val v = m.groupValues[1]
-                if (v.startsWith("http")) out.add(v)
-                else if (v.startsWith("/")) out.add(mainUrl.trimEnd('/') + v)
-            }
-        }
-        return out.toList()
-    }
 
     private fun resolveMaxVod(movieUrl: String): List<String> {
         val out = LinkedHashSet<String>()
@@ -215,7 +108,8 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         override var url: String,
         override var type: TvType,
         override var posterUrl: String? = null,
-        override var plot: String? = null
+        override var plot: String? = null,
+        override var episodes: MutableList<Episode> = mutableListOf()
     ) : LoadResponse {
         override var apiName: String = "AiRouter"
         override var year: Int? = null
@@ -235,6 +129,7 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         override var rating: Int? = null
     }
 
+    // SEARCH BEZ AI – Jsoup z /?s=query
     override suspend fun search(query: String): List<SearchResponse>? {
         if (mainUrl.isBlank())
             throw ErrorLoadingException("Nie ustawiono adresu strony w ustawieniach wtyczki.")
@@ -243,20 +138,19 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         }
         val url = "$mainUrl/?s=${query.replace(" ", "+")}"
         val html = httpGet(url)
-        val clean = cleanHtmlForAi(html)
-        val schema = "{\"results\":[{\"title\":\"\",\"url\":\"\",\"poster\":\"\",\"type\":\"movie|series\"}]}"
-        val json = callAiRouter(clean, schema)
-        val arr = json.optJSONArray("results") ?: return emptyList()
+        val doc = Jsoup.parse(html)
         val out = mutableListOf<SearchResponse>()
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            val title = o.optString("title")
-            val link = o.optString("url")
-            val poster = o.optString("poster")
-            val type = if (o.optString("type") == "series") TvType.TvSeries else TvType.Movie
-            out.add(AiSearchResponse(title, link, type, poster))
+        val seen = mutableSetOf<String>()
+        doc.select("a[href*=/movie/], a[href*=/series/]").forEach { a ->
+            val href = a.attr("href")
+            if (href.isBlank() || !seen.add(href)) return@forEach
+            val abs = if (href.startsWith("http")) href else mainUrl.trimEnd('/') + href
+            val title = a.text().trim().ifBlank { href.substringAfterLast("/").replace("-", " ") }
+            val type = if (abs.contains("/series/", true)) TvType.TvSeries else TvType.Movie
+            val poster = a.selectFirst("img")?.attr("src")?.let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
+            out.add(AiSearchResponse(title, abs, type, poster))
         }
-        return out
+        return out.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -268,7 +162,21 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         }
         val plot = doc.selectFirst("p, .description")?.text()?.trim()
         val type = if (url.contains("/series/", true)) TvType.TvSeries else TvType.Movie
-        return AiLoadResponse(title, url, type, poster, plot)
+        val episodes = mutableListOf<Episode>()
+        if (type == TvType.Movie) {
+            episodes.add(newEpisode(url) { this.name = "Odtwórz" })
+        } else {
+            val eps = doc.select("a[href*=sezon], a[href*=odcinek], option[value*=sezon]")
+            eps.forEachIndexed { i, el ->
+                val u = el.attr("href").ifBlank { el.attr("value") }
+                if (u.isNotBlank()) {
+                    val abs = if (u.startsWith("http")) u else mainUrl.trimEnd('/') + u
+                    episodes.add(newEpisode(abs) { this.name = "Odcinek ${i + 1}" })
+                }
+            }
+            if (episodes.isEmpty()) episodes.add(newEpisode(url) { this.name = "Odtwórz" })
+        }
+        return AiLoadResponse(title, url, type, poster, plot, episodes)
     }
 
     override suspend fun loadLinks(
@@ -284,7 +192,12 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         }
         if (found.isEmpty()) {
             val html = httpGet(data)
-            found.addAll(extractByPatterns(html))
+            val doc = Jsoup.parse(html)
+            doc.select("iframe[src]").forEach { ifr ->
+                val s = ifr.attr("src")
+                val abs = if (s.startsWith("http")) s else mainUrl.trimEnd('/') + s
+                found.add(abs)
+            }
         }
         var added = false
         found.forEachIndexed { idx, u ->
