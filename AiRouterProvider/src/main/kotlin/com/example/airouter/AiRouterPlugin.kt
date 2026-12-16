@@ -6,11 +6,13 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
-import kotlinx.coroutines.runBlocking
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.jsoup.Jsoup
+import java.util.concurrent.TimeUnit
 
 @CloudstreamPlugin
 class AiRouterPlugin : Plugin() {
@@ -45,19 +47,42 @@ class AiRouterPlugin : Plugin() {
             val pass = etPass.text.toString().trim()
             Thread {
                 try {
-                    val r = runBlocking {
-                        val page = app.get(base + "login").text
-                        val csrf = Jsoup.parse(page).selectFirst("input[name=_csrf_token]")?.attr("value") ?: ""
-                        app.post(
-                            base + "login",
-                            data = mapOf("_username" to user, "_password" to pass, "_csrf_token" to csrf),
-                            headers = mapOf("Content-Type" to "application/x-www-form-urlencoded", "Referer" to base + "login")
-                        )
-                    }
-                    val cookies = r.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-                    if (cookies.isNotBlank()) {
-                        prefs.edit().putString("cookie", cookies).putString("user", user).putString("pass", pass).apply()
-                        etCookie.post { etCookie.setText(cookies); Toast.makeText(context, "Zalogowano, cookies zapisane", Toast.LENGTH_LONG).show() }
+                    val client = OkHttpClient.Builder()
+                        .connectTimeout(15, TimeUnit.SECONDS)
+                        .readTimeout(30, TimeUnit.SECONDS)
+                        .build()
+                    val pageReq = Request.Builder().url(base + "login")
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                        .build()
+                    val pageResp = client.newCall(pageReq).execute()
+                    val pageHtml = pageResp.body?.string() ?: ""
+                    val csrf = Jsoup.parse(pageHtml).selectFirst("input[name=_csrf_token]")?.attr("value") ?: ""
+                    val preCookies = pageResp.headers("Set-Cookie").joinToString("; ") { it.substringBefore(";") }
+
+                    val form = FormBody.Builder()
+                        .add("_username", user)
+                        .add("_password", pass)
+                        .add("_csrf_token", csrf)
+                        .build()
+                    val loginReq = Request.Builder().url(base + "login")
+                        .post(form)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                        .header("Referer", base + "login")
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .header("Cookie", preCookies)
+                        .build()
+                    val loginResp = client.newCall(loginReq).execute()
+                    val setCookies = loginResp.headers("Set-Cookie").joinToString("; ") { it.substringBefore(";") }
+                    val allCookies = if (preCookies.isNotBlank() && setCookies.isNotBlank()) "$preCookies; $setCookies" else preCookies.ifBlank { setCookies }
+                    val finalUrl = loginResp.request.url.toString()
+                    loginResp.close()
+
+                    if (allCookies.isNotBlank()) {
+                        prefs.edit().putString("cookie", allCookies).putString("user", user).putString("pass", pass).apply()
+                        etCookie.post {
+                            etCookie.setText(allCookies)
+                            Toast.makeText(context, "Zalogowano (URL: $finalUrl)", Toast.LENGTH_LONG).show()
+                        }
                     } else {
                         etCookie.post { Toast.makeText(context, "Brak cookies – sprawdź login/hasło", Toast.LENGTH_LONG).show() }
                     }
