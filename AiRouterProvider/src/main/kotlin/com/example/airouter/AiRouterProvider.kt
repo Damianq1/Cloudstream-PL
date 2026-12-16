@@ -19,6 +19,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLPeerUnverifiedException
 
 data class SiteConfig(
@@ -40,7 +41,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
 
     private val cfKiller by lazy { CloudflareKiller() }
     private val interceptor by lazy { CfInterceptor(cfKiller) }
-    private val deadSites = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val deadSites = ConcurrentHashMap.newKeySet<String>()
     private val httpSemaphore = Semaphore(6)
 
     class CfInterceptor(private val killer: CloudflareKiller) : Interceptor {
@@ -162,7 +163,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         if (configs.isEmpty()) return newHomePageResponse(emptyList())
         val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
 
-        val lists = coroutineScope {
+        val lists: List<HomePageList> = coroutineScope {
             ordered.map { cfg ->
                 async {
                     if (isSiteDead(cfg)) return@async null
@@ -178,7 +179,6 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             return newHomePageResponse(lists)
         }
 
-        // Fallback gdy strony główne nie zwracają statycznych linków w HTML: pobierz próbki z wyszukiwarki
         val fallbackResults = search("a").orEmpty().take(30)
         return if (fallbackResults.isNotEmpty()) {
             newHomePageResponse(listOf(HomePageList("Polecane", fallbackResults)))
@@ -199,7 +199,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         val seen = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
 
-        val allHits = coroutineScope {
+        val allHits: List<SearchResponse> = coroutineScope {
             ordered.map { cfg ->
                 async {
                     if (isSiteDead(cfg)) return@async emptyList<SearchResponse>()
@@ -231,8 +231,9 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
         val cfg = configFor(host)
         val base = cfg?.base ?: mainUrl.trimEnd('/')
-        val title = doc.selectFirst("h1")?.text()?.trim()?.ifBlank { null }
-            ?: doc.title().substringBefore("|").substringBefore("-").trim()
+        val pageTitle: String = (doc.title() ?: "").toString()
+        val title = doc.selectFirst("h1")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: pageTitle.substringBefore("|").substringBefore("-").trim().ifBlank { url.substringAfterLast("/") }
         val poster = doc.selectFirst("img[src*=poster], img[src*=cover], img[src*=images], img[data-src]")?.let { img ->
             val raw = img.attr("data-src").ifBlank { img.attr("src") }
             if (raw.isNotBlank() && !raw.startsWith("data:")) absUrl(base, raw) else null
