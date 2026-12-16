@@ -103,32 +103,7 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         override var score: Score? = null
     }
 
-    private data class AiLoadResponse(
-        override var name: String,
-        override var url: String,
-        override var type: TvType,
-        override var posterUrl: String? = null,
-        override var plot: String? = null,
-        override var episodes: MutableList<Episode> = mutableListOf()
-    ) : LoadResponse {
-        override var apiName: String = "AiRouter"
-        override var year: Int? = null
-        override var score: Score? = null
-        override var tags: List<String>? = null
-        override var duration: Int? = null
-        override var trailers: MutableList<TrailerData> = mutableListOf()
-        override var recommendations: List<SearchResponse>? = null
-        override var actors: List<ActorData>? = null
-        override var comingSoon: Boolean = false
-        override var syncData: MutableMap<String, String> = mutableMapOf()
-        override var posterHeaders: Map<String, String>? = null
-        override var backgroundPosterUrl: String? = null
-        override var logoUrl: String? = null
-        override var contentRating: String? = null
-        override var uniqueUrl: String = ""
-        override var rating: Int? = null
-    }
-
+    
     // SEARCH BEZ AI – Jsoup z /?s=query
     override suspend fun search(query: String): List<SearchResponse>? {
         if (mainUrl.isBlank())
@@ -162,21 +137,28 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         }
         val plot = doc.selectFirst("p, .description")?.text()?.trim()
         val type = if (url.contains("/series/", true)) TvType.TvSeries else TvType.Movie
-        val episodes = mutableListOf<Episode>()
-        if (type == TvType.Movie) {
-            episodes.add(newEpisode(url) { this.name = "Odtwórz" })
-        } else {
-            val eps = doc.select("a[href*=sezon], a[href*=odcinek], option[value*=sezon]")
-            eps.forEachIndexed { i, el ->
-                val u = el.attr("href").ifBlank { el.attr("value") }
-                if (u.isNotBlank()) {
-                    val abs = if (u.startsWith("http")) u else mainUrl.trimEnd('/') + u
-                    episodes.add(newEpisode(abs) { this.name = "Odcinek ${i + 1}" })
-                }
+
+        return if (type == TvType.Movie) {
+            newMovieLoadResponse(title, url, TvType.Movie, url) {
+                this.posterUrl = poster
+                this.plot = plot
             }
-            if (episodes.isEmpty()) episodes.add(newEpisode(url) { this.name = "Odtwórz" })
+        } else {
+            val episodes = doc.select("a[href*=sezon], a[href*=odcinek]").mapIndexedNotNull { i, el ->
+                val u = el.attr("href")
+                if (u.isBlank()) null else {
+                    val abs = if (u.startsWith("http")) u else mainUrl.trimEnd('/') + u
+                    newEpisode(abs) { this.name = "Odcinek ${i + 1}" }
+                }
+            }.toMutableList()
+            if (episodes.isEmpty()) {
+                episodes.add(newEpisode(url) { this.name = "Odtwórz" })
+            }
+            newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+                this.posterUrl = poster
+                this.plot = plot
+            }
         }
-        return AiLoadResponse(title, url, type, poster, plot, episodes)
     }
 
     override suspend fun loadLinks(
