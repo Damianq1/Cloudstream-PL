@@ -12,10 +12,24 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: chmod +x gradlew
-      - run: ./gradlew make --no-daemon
-      - run: mkdir -p builds && find . -name "*.cs3" -exec cp {} builds/ \;
-      - uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./builds
-          publish_branch: builds
+      - name: Build (expected to fail, ok)
+        run: ./gradlew make --no-daemon || true
+      - name: Dump Cloudstream API signatures
+        run: |
+          JAR=$(find ~/.gradle -name "cloudstream.jar" | head -1)
+          echo "JAR=$JAR"
+          echo "=== PLUGIN ==="
+          javap -cp "$JAR" com.lagradost.cloudstream3.plugins.Plugin | head -40
+          echo "=== MAINAPI search/load/loadLinks ==="
+          javap -cp "$JAR" com.lagradost.cloudstream3.MainAPI | grep -E "search|load|loadLinks|newMovie|newSearch|registerMainAPI|mainUrl|supportedTypes"
+          echo "=== AppUtils (get/post) ==="
+          javap -cp "$JAR" com.lagradost.cloudstream3.AppUtils | head -40
+          echo "=== LoadResponse ==="
+          javap -cp "$JAR" com.lagradost.cloudstream3.LoadResponse | head -50
+          echo "=== SearchResponse ==="
+          javap -cp "$JAR" com.lagradost.cloudstream3.SearchResponse | head -30
+          echo "=== ExtractorApi / loadExtractor ==="
+          javap -cp "$JAR" com.lagradost.cloudstream3.utils.ExtractorApi 2>/dev/null | head -30
+          javap -cp "$JAR" com.lagradost.cloudstream3.utils.ExtractorLink 2>/dev/null | head -20
+          echo "=== Plugin.registerMainAPI? ==="
+          javap -cp "$JAR" com.lagradost.cloudstream3.plugins.BasePlugin 2>/dev/null | head -30
