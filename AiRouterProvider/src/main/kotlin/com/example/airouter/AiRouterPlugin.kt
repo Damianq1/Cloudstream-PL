@@ -8,19 +8,18 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.Toast
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
-import org.json.JSONObject
 
 @CloudstreamPlugin
 class AiRouterPlugin : Plugin() {
     override fun load(context: Context) {
         val prefs = context.getSharedPreferences("airouter_prefs", Context.MODE_PRIVATE)
         registerMainAPI(AiRouterProvider(prefs))
+        openSettings = { ctx -> showSettingsDialog(ctx) }
     }
 
-    override fun openSettings(context: Context) {
+    private fun showSettingsDialog(context: Context) {
         val prefs = context.getSharedPreferences("airouter_prefs", Context.MODE_PRIVATE)
         val layout = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -43,7 +42,7 @@ class AiRouterPlugin : Plugin() {
         layout.addView(etEndpoint)
 
         val etKey = EditText(context).apply {
-            hint = "API Key (AIza... lub sk-...)"
+            hint = "API Key"
             setText(prefs.getString("apikey", ""))
         }
         layout.addView(etKey)
@@ -64,7 +63,7 @@ class AiRouterPlugin : Plugin() {
         layout.addView(btnTest)
 
         val dialog = AlertDialog.Builder(context)
-            .setTitle("AiRouter – Ustawienia")
+            .setTitle("AiRouter - Ustawienia")
             .setView(layout)
             .setPositiveButton("Zapisz", null)
             .setNegativeButton("Anuluj", null)
@@ -85,21 +84,24 @@ class AiRouterPlugin : Plugin() {
                     val endpoint = etEndpoint.text.toString().trim()
                     val key = etKey.text.toString().trim()
                     val model = etModel.text.toString().trim()
-                    val body = JSONObject().apply {
+                    val body = org.json.JSONObject().apply {
                         put("model", model)
-                        put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", "ping")))
+                        put("messages", org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("content", "ping")))
                         put("max_tokens", 5)
-                    }
-                    val res = app.post(
-                        url = endpoint,
-                        headers = mapOf("Authorization" to "Bearer $key", "Content-Type" to "application/json"),
-                        json = body
-                    )
-                    val msg = if (res.code in 200..299) "✅ SUKCES: Połączono z $model"
-                              else "❌ BŁĄD HTTP ${res.code}: ${res.text.take(150)}"
+                    }.toString()
+                    val conn = java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.doOutput = true
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 30000
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("Authorization", "Bearer $key")
+                    conn.outputStream.use { it.write(body.toByteArray()) }
+                    val code = conn.responseCode
+                    val msg = if (code in 200..299) "SUKCES: Polaczono z $model" else "BLAD HTTP $code"
                     btnTest.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
                 } catch (e: Exception) {
-                    btnTest.post { Toast.makeText(context, "❌ BŁĄD: ${e.message}", Toast.LENGTH_LONG).show() }
+                    btnTest.post { Toast.makeText(context, "BLAD: ${e.message}", Toast.LENGTH_LONG).show() }
                 }
             }.start()
         }
@@ -112,7 +114,7 @@ class AiRouterPlugin : Plugin() {
                     .putString("model", etModel.text.toString().trim())
                     .putString("site", etSite.text.toString().trim())
                     .apply()
-                Toast.makeText(context, "✅ Zapisano ustawienia", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Zapisano ustawienia", Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
             }
         }
