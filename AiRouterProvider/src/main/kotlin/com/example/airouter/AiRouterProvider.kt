@@ -168,18 +168,17 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val found = LinkedHashSet<String>()
-        val isMaxVod = data.contains("maxvod.", true) || mainUrl.contains("maxvod.", true)
-        if (isMaxVod) {
-            try { found.addAll(resolveMaxVod(data)) } catch (e: Exception) { }
-        }
+        try { found.addAll(resolveMaxVod(data)) } catch (e: Exception) { }
         if (found.isEmpty()) {
-            val html = httpGet(data)
-            val doc = Jsoup.parse(html)
-            doc.select("iframe[src]").forEach { ifr ->
-                val s = ifr.attr("src")
-                val abs = if (s.startsWith("http")) s else mainUrl.trimEnd('/') + s
-                found.add(abs)
-            }
+            try {
+                val html = httpGet(data)
+                val doc = Jsoup.parse(html)
+                doc.select("iframe[src]").forEach { ifr ->
+                    val s = ifr.attr("src")
+                    val abs = if (s.startsWith("http")) s else mainUrl.trimEnd('/') + s
+                    found.add(abs)
+                }
+            } catch (e: Exception) { }
         }
         var added = false
         found.forEachIndexed { idx, u ->
