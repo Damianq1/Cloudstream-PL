@@ -1,32 +1,45 @@
-name: Diag
+name: Build
+
 on: [push, workflow_dispatch]
+
+permissions:
+  contents: write
+
 jobs:
-  diag:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
       - run: chmod +x gradlew
-      - run: ./gradlew make --no-daemon || true
-      - name: Dump 2
+
+      - name: Build plugins
+        run: ./gradlew make --no-daemon
+
+      - name: Prepare builds folder
         run: |
-          JAR=$(find ~/.gradle -name "cloudstream.jar" | head -1)
-          echo "=== app (get/post) ==="
-          for cls in com.lagradost.cloudstream3.app com.lagradost.cloudstream3.App com.lagradost.cloudstream3.utils.AppUtils; do echo "--- $cls ---"; javap -cp "$JAR" "$cls" 2>&1 | head -40; done
-          echo "=== MainAPI full ==="
-          javap -cp "$JAR" com.lagradost.cloudstream3.MainAPI | head -80
-          echo "=== MainAPI.Companion ==="
-          javap -cp "$JAR" "com.lagradost.cloudstream3.MainAPI\$Companion" 2>&1 | head -40
-          echo "=== LoadResponse.Companion ==="
-          javap -cp "$JAR" "com.lagradost.cloudstream3.LoadResponse\$Companion" 2>&1 | head -40
-          echo "=== SearchResponse.Companion ==="
-          javap -cp "$JAR" "com.lagradost.cloudstream3.SearchResponse\$Companion" 2>&1 | head -40
-          echo "=== CloudstreamPlugin annotation ==="
-          javap -cp "$JAR" com.lagradost.cloudstream3.plugins.CloudstreamPlugin 2>&1 | head -30
-          echo "=== NewExtractorApi? ==="
-          javap -cp "$JAR" com.lagradost.cloudstream3.utils.ExtractorApi 2>&1 | head -20
-          echo "=== Jsoup w JAR? ==="
-          jar tf "$JAR" 2>/dev/null | grep -i jsoup | head -10
+          mkdir -p builds
+          find . -name "*.cs3" -not -path "./builds/*" -exec cp {} builds/ \;
+          ls -la builds/
+          echo "=== Generowanie plugins.json ==="
+          python3 - << 'PY'
+          import os, json
+          files = sorted(f for f in os.listdir("builds") if f.endswith(".cs3"))
+          plugins = [{"name": f.replace(".cs3",""), "url": f"https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/{f}"} for f in files]
+          with open("builds/plugins.json", "w") as fp:
+              json.dump(plugins, fp, indent=2)
+          print("plugins.json:", json.dumps(plugins, indent=2))
+          PY
+
+      - name: Deploy to builds branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./builds
+          publish_branch: builds
+          keep_files: false
