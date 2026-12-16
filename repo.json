@@ -1,6 +1,6 @@
 {
   "name": "AiRouter Provider",
-  "description": "Universal AI-powered provider (Gemini / OpenRouter / OpenAI)",
+  "description": "Universal AI-powered router provider",
   "manifestVersion": 1,
   "pluginLists": [
     "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/plugins.json"
