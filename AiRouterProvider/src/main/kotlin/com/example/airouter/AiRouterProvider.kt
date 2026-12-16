@@ -231,9 +231,16 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
         val cfg = configFor(host)
         val base = cfg?.base ?: mainUrl.trimEnd('/')
-        val pageTitle: String = (doc.title() ?: "").toString()
-        val title = doc.selectFirst("h1")?.text()?.trim()?.takeIf { it.isNotBlank() }
-            ?: pageTitle.substringBefore("|").substringBefore("-").trim().ifBlank { url.substringAfterLast("/") }
+        val h1Text: String = doc.selectFirst("h1")?.text()?.trim().orEmpty()
+        val rawHeadTitle: String = doc.selectFirst("title")?.text()?.trim().orEmpty()
+        val cleanHeadTitle: String = rawHeadTitle.substringBefore("|").substringBefore("-").trim()
+        val fallbackSlug: String = url.substringAfterLast("/").substringBefore("?").replace("-", " ").trim()
+        val title: String = when {
+            h1Text.isNotEmpty() -> h1Text
+            cleanHeadTitle.isNotEmpty() -> cleanHeadTitle
+            fallbackSlug.isNotEmpty() -> fallbackSlug
+            else -> url
+        }
         val poster = doc.selectFirst("img[src*=poster], img[src*=cover], img[src*=images], img[data-src]")?.let { img ->
             val raw = img.attr("data-src").ifBlank { img.attr("src") }
             if (raw.isNotBlank() && !raw.startsWith("data:")) absUrl(base, raw) else null
