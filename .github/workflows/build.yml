@@ -25,8 +25,8 @@ jobs:
         run: |
           mkdir -p builds
           find . -name "*.cs3" -not -path "./builds/*" -exec cp {} builds/ \;
+          cp AiRouterProvider/repo.json builds/repo.json
           ls -la builds/
-          echo "=== Generowanie plugins.json ==="
           python3 - << 'PY'
           import os, json
           files = sorted(f for f in os.listdir("builds") if f.endswith(".cs3"))
