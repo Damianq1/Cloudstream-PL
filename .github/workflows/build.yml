@@ -26,13 +26,19 @@ jobs:
           mkdir -p builds
           find . -name "*.cs3" -not -path "./builds/*" -exec cp {} builds/ \;
           cp AiRouterProvider/repo.json builds/repo.json
-          lsta -l builds/
-          python3 -c "import os, json; files = sorted(f for f in os.listdir('builds') if f.endswith('.cs3')); plugins = [{'name': f.replace('.cs3', ''), 'url': f''https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/{f}', 'version': 1, 'description': 'Universal AI-powered router provider (Gemini / OpenRouter / OpenAI)', 'authors': ['Damianq1'], 'tvTypes': ['Movie', 'TvSeries'], 'language': 'pl', 'status': 1, 'iconUrl': ''} for f in files]; open('builds/plugins.json', 'w').write(json.dumps(plugins, indent=2)); print('plugins.json:', json.dumps(plugins, indent=2))"
+          ls -la builds/
+          python3 -c "import os, json; files = sorted(f for f in os.listdir('builds') if f.endswith('.cs3')); plugins = [{'name': f.replace('.cs3', ''), 'url': 'https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/' + f, 'version': 1, 'description': 'Universal AI-powered router provider', 'authors': ['Damianq1'], 'tvTypes': ['Movie', 'TvSeries'], 'language': 'pl', 'status': 1, 'iconUrl': ''} for f in files]; open('builds/plugins.json', 'w').write(json.dumps(plugins, indent=2)); print(json.dumps(plugins, indent=2))"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cs3-build
+          path: builds/*.cs3
 
       - name: Deploy to builds branch
         uses: peaceiris/actions-gh-pages@v4
         with:
-          github_token: $${{ secrets.GITHUB_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./builds
           publish_branch: builds
           keep_files: false
