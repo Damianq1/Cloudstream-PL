@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.lagradost.cloudstream3"
+    namespace = "com.example.airouter"
     compileSdk = 34
     defaultConfig { minSdk = 21 }
     compileOptions {
