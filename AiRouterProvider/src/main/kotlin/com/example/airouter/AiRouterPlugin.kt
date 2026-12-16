@@ -6,8 +6,10 @@ import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Spinner
@@ -32,16 +34,26 @@ class AiRouterPlugin : Plugin() {
             val arr = JSONArray(json)
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
-                SiteConfig(o.optString("site"), o.optString("user"), o.optString("pass"), o.optString("cookie"))
+                SiteConfig(
+                    site = o.optString("site"),
+                    user = o.optString("user"),
+                    pass = o.optString("pass"),
+                    cookie = o.optString("cookie")
+                )
             }
-        } catch (e: Exception) { emptyList() }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private fun saveConfigs(prefs: android.content.SharedPreferences, configs: List<SiteConfig>) {
         val arr = JSONArray()
         configs.forEach { c ->
             arr.put(JSONObject().apply {
-                put("site", c.site); put("user", c.user); put("pass", c.pass); put("cookie", c.cookie)
+                put("site", c.site)
+                put("user", c.user)
+                put("pass", c.pass)
+                put("cookie", c.cookie)
             })
         }
         prefs.edit().putString("configs", arr.toString()).apply()
@@ -59,10 +71,21 @@ class AiRouterPlugin : Plugin() {
         val spinner = Spinner(context)
         val etUser = EditText(context).apply { hint = "Login (email)" }
         val etPass = EditText(context).apply { hint = "Hasło" }
+        val cbClearPass = CheckBox(context).apply {
+            text = "Wyczyść hasło po zapisie (zostaw tylko cookies)"
+            isChecked = true
+        }
         val btnLogin = Button(context).apply { text = "Zaloguj w WebView" }
         val etCookie = EditText(context).apply { hint = "Cookie (auto po logowaniu)" }
-        layout.addView(etSite); layout.addView(btnAdd); layout.addView(spinner)
-        layout.addView(etUser); layout.addView(etPass); layout.addView(btnLogin); layout.addView(etCookie)
+
+        layout.addView(etSite)
+        layout.addView(btnAdd)
+        layout.addView(spinner)
+        layout.addView(etUser)
+        layout.addView(etPass)
+        layout.addView(cbClearPass)
+        layout.addView(btnLogin)
+        layout.addView(etCookie)
 
         fun refreshSpinner() {
             val names = configs.map { it.site }
@@ -72,6 +95,7 @@ class AiRouterPlugin : Plugin() {
             val sel = configs.indexOfFirst { it.user.isNotBlank() || it.cookie.isNotBlank() }
             if (sel >= 0) spinner.setSelection(sel)
         }
+
         fun fillFields() {
             val pos = spinner.selectedItemPosition
             if (pos in configs.indices) {
@@ -80,20 +104,32 @@ class AiRouterPlugin : Plugin() {
                 etCookie.setText(configs[pos].cookie)
             }
         }
+
         refreshSpinner()
         fillFields()
 
-        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) { fillFields() }
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                fillFields()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
         btnAdd.setOnClickListener {
             val newSites = etSite.text.toString().split(";").map { it.trim() }.filter { it.isNotBlank() }
-            newSites.forEach { s -> if (configs.none { it.site.equals(s, true) }) configs.add(SiteConfig(s)) }
+            var addedCount = 0
+            newSites.forEach { s ->
+                if (configs.none { it.site.equals(s, true) }) {
+                    configs.add(SiteConfig(s))
+                    addedCount++
+                }
+            }
             etSite.setText("")
             refreshSpinner()
-            Toast.makeText(context, "Dodano ${newSites.size} stron", Toast.LENGTH_SHORT).show()
+            if (configs.isNotEmpty() && spinner.selectedItemPosition < 0) spinner.setSelection(0)
+            fillFields()
+            Toast.makeText(context, "Dodano $addedCount stron", Toast.LENGTH_SHORT).show()
         }
 
         btnLogin.setOnClickListener {
@@ -108,7 +144,7 @@ class AiRouterPlugin : Plugin() {
             webView.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (url != null && !url.contains("/login", true)) {
-                        val cookies = cookieManager.getCookie(url) ?: ""
+                        val cookies = cookieManager.getCookie(url) ?: cookieManager.getCookie(cfg.base) ?: ""
                         if (cookies.isNotBlank()) {
                             configs[pos] = cfg.copy(cookie = cookies)
                             etCookie.post { etCookie.setText(cookies) }
@@ -127,7 +163,7 @@ class AiRouterPlugin : Plugin() {
             AlertDialog.Builder(context)
                 .setTitle("Zaloguj się na ${cfg.site}")
                 .setView(webView)
-                .setPositiveButton("Gotowe", { _, _ ->
+                .setPositiveButton("Gotowe") { _, _ ->
                     val cookies = cookieManager.getCookie(cfg.base) ?: ""
                     if (cookies.isNotBlank()) {
                         configs[pos] = cfg.copy(cookie = cookies)
@@ -135,23 +171,34 @@ class AiRouterPlugin : Plugin() {
                         Toast.makeText(context, "Cookies zapisane", Toast.LENGTH_SHORT).show()
                     }
                     webView.destroy()
-                })
-                .setNegativeButton("Anuluj", { _, _ -> webView.destroy() })
+                }
+                .setNegativeButton("Anuluj") { _, _ -> webView.destroy() }
                 .create().apply {
                     window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
                 }.show()
         }
 
-        val dialog = AlertDialog.Builder(context).setTitle("AiRouter - Ustawienia").setView(layout)
-            .setPositiveButton("Zapisz", null).setNegativeButton("Anuluj", null).create()
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("AiRouter - Ustawienia")
+            .setView(layout)
+            .setPositiveButton("Zapisz", null)
+            .setNegativeButton("Anuluj", null)
+            .create()
+
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val pos = spinner.selectedItemPosition
                 if (pos in configs.indices) {
+                    val savedCookie = etCookie.text.toString().trim()
+                    val savedPass = if (cbClearPass.isChecked && savedCookie.isNotBlank()) {
+                        ""
+                    } else {
+                        etPass.text.toString().trim()
+                    }
                     configs[pos] = configs[pos].copy(
                         user = etUser.text.toString().trim(),
-                        pass = etPass.text.toString().trim(),
-                        cookie = etCookie.text.toString().trim()
+                        pass = savedPass,
+                        cookie = savedCookie
                     )
                 }
                 saveConfigs(prefs, configs)

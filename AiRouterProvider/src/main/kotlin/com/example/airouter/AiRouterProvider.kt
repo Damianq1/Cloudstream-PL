@@ -4,6 +4,14 @@ import android.util.Log
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 import org.jsoup.Jsoup
@@ -20,109 +28,233 @@ data class SiteConfig(
     val cookie: String = ""
 ) {
     val base: String get() = if (site.startsWith("http")) site.trimEnd('/') else "https://$site"
-    val host: String get() = base.substringAfter("://").substringBefore("/")
+    val host: String get() = base.substringAfter("://").substringBefore("/").substringBefore(":")
 }
 
 class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
     override var name = "AiRouter"
     override var lang = "pl"
     override var mainUrl = configs.firstOrNull()?.base?.plus("/") ?: ""
-    override val hasMainPage = false
+    override val hasMainPage = true
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     private val cfKiller by lazy { CloudflareKiller() }
     private val interceptor by lazy { CfInterceptor(cfKiller) }
-    private val deadSites = mutableSetOf<String>()
+    private val deadSites = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val httpSemaphore = Semaphore(6)
 
     class CfInterceptor(private val killer: CloudflareKiller) : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val req = chain.request()
             val res = chain.proceed(req)
-            val body = res.peekBody(1024 * 1024).string()
-            val title = Jsoup.parse(body).select("title").text()
+            val body = try { res.peekBody(512 * 1024).string() } catch (_: Exception) { "" }
+            val title = if (body.isNotBlank()) Jsoup.parse(body).select("title").text() else ""
             if (title == "Just a moment...") return killer.intercept(chain)
             return res
         }
     }
 
-    private fun configFor(host: String): SiteConfig? = configs.firstOrNull { it.host.equals(host, true) }
+    private fun configFor(host: String): SiteConfig? =
+        configs.firstOrNull { it.host.equals(host.substringBefore(":"), true) }
+
     private fun cookieFor(host: String): String = configFor(host)?.cookie ?: ""
 
-    private fun isSinkhole(host: String): Boolean = try {
-        val ip = InetAddress.getByName(host).hostAddress ?: ""
-        ip.startsWith("192.0.2.") || ip.startsWith("198.51.100.") || ip.startsWith("203.0.113.") || ip == "0.0.0.0"
-    } catch (e: Exception) { false }
+    private suspend fun isSinkhole(host: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val ip = InetAddress.getByName(host).hostAddress ?: ""
+            ip.startsWith("192.0.2.") ||
+                ip.startsWith("198.51.100.") ||
+                ip.startsWith("203.0.113.") ||
+                ip == "0.0.0.0" ||
+                ip == "127.0.0.1"
+        } catch (_: Exception) {
+            false
+        }
+    }
 
-    private suspend fun getDoc(url: String, referer: String? = null, headers: Map<String, String> = emptyMap()): org.jsoup.nodes.Document? {
-        val host = url.substringAfter("://").substringBefore("/")
+    private suspend fun isSiteDead(cfg: SiteConfig): Boolean {
+        val h = cfg.host
+        if (h.isBlank() || h in deadSites) return true
+        if (isSinkhole(h)) {
+            deadSites.add(h)
+            Log.w("AiRouter", "SINKHOLE $h")
+            return true
+        }
+        return false
+    }
+
+    private fun absUrl(base: String, raw: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            else -> base.trimEnd('/') + "/" + trimmed.trimStart('/')
+        }
+    }
+
+    private suspend fun getDoc(
+        url: String,
+        referer: String? = null,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 12_000L
+    ): org.jsoup.nodes.Document? {
+        val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
+        if (host in deadSites) return null
         val cookie = cookieFor(host)
         val h = headers + (if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap())
-        return try {
-            app.get(url, referer = referer, headers = h, interceptor = interceptor).document
-        } catch (e: UnknownHostException) { deadSites.add(host); Log.w("AiRouter", "NXDOMAIN $url"); null }
-        catch (e: SocketTimeoutException) { Log.w("AiRouter", "TIMEOUT $url"); null }
-        catch (e: SSLPeerUnverifiedException) { deadSites.add(host); Log.w("AiRouter", "SSL $url"); null }
-        catch (e: IOException) { if (e.message != "Canceled") Log.w("AiRouter", "IO $url"); null }
-        catch (e: Exception) { Log.w("AiRouter", "ERR $url ${e.message}"); null }
+        return withTimeoutOrNull(timeoutMs) {
+            httpSemaphore.withPermit {
+                try {
+                    app.get(url, referer = referer, headers = h, interceptor = interceptor).document
+                } catch (e: UnknownHostException) {
+                    deadSites.add(host); Log.w("AiRouter", "NXDOMAIN $url"); null
+                } catch (e: SocketTimeoutException) {
+                    Log.w("AiRouter", "TIMEOUT $url"); null
+                } catch (e: SSLPeerUnverifiedException) {
+                    deadSites.add(host); Log.w("AiRouter", "SSL $url"); null
+                } catch (e: IOException) {
+                    if (e.message != "Canceled") Log.w("AiRouter", "IO $url ${e.message}"); null
+                } catch (e: Exception) {
+                    Log.w("AiRouter", "ERR $url ${e.message}"); null
+                }
+            }
+        }
+    }
+
+    private fun parseSearchElements(
+        elements: org.jsoup.select.Elements,
+        base: String,
+        siteLabel: String,
+        seen: MutableSet<String>? = null
+    ): List<SearchResponse> {
+        val out = mutableListOf<SearchResponse>()
+        for (el in elements) {
+            val a = if (el.tagName().equals("a", true)) el else el.selectFirst("a[href]")
+            val href = a?.attr("href")?.trim().orEmpty()
+            if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:", true)) continue
+            val abs = absUrl(base, href)
+            if (seen != null && !seen.add(abs)) continue
+            val rawTitle = a?.text()?.trim().orEmpty()
+                .ifBlank { el.attr("title").trim() }
+                .ifBlank { abs.substringAfterLast("/").substringBefore("?").replace("-", " ").replace("_", " ").trim() }
+            if (rawTitle.isBlank()) continue
+            val displayTitle = "[$siteLabel] $rawTitle"
+            val imgEl = el.selectFirst("img")
+            val rawPoster = imgEl?.attr("data-src")?.takeIf { it.isNotBlank() }
+                ?: imgEl?.attr("data-lazy-src")?.takeIf { it.isNotBlank() }
+                ?: imgEl?.attr("src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
+            val poster = rawPoster?.let { absUrl(base, it) }
+            val type = if (abs.contains("/series/", true) || abs.contains("/serial/", true) || abs.contains("/odcinek", true)) {
+                TvType.TvSeries
+            } else {
+                TvType.Movie
+            }
+            out.add(
+                newMovieSearchResponse(displayTitle, abs, type) {
+                    this.posterUrl = poster
+                }
+            )
+        }
+        return out
+    }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse? {
+        if (configs.isEmpty()) return newHomePageResponse(emptyList())
+        val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
+
+        val lists = coroutineScope {
+            ordered.map { cfg ->
+                async {
+                    if (isSiteDead(cfg)) return@async null
+                    val doc = getDoc(cfg.base + "/", timeoutMs = 10_000L) ?: return@async null
+                    val links = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]")
+                    val parsed = parseSearchElements(links, cfg.base, cfg.site).distinctBy { it.url }.take(24)
+                    if (parsed.isNotEmpty()) HomePageList(cfg.site, parsed) else null
+                }
+            }.awaitAll().filterNotNull()
+        }
+
+        if (lists.isNotEmpty()) {
+            return newHomePageResponse(lists)
+        }
+
+        // Fallback gdy strony główne nie zwracają statycznych linków w HTML: pobierz próbki z wyszukiwarki
+        val fallbackResults = search("a").orEmpty().take(30)
+        return if (fallbackResults.isNotEmpty()) {
+            newHomePageResponse(listOf(HomePageList("Polecane", fallbackResults)))
+        } else {
+            newHomePageResponse(emptyList())
+        }
     }
 
     override suspend fun search(query: String): List<SearchResponse>? {
-        if (query.startsWith("http")) {
-            return listOf(newMovieSearchResponse(query.substringAfterLast("/").replace("-", " "), query, TvType.Movie) {})
+        if (query.startsWith("http://") || query.startsWith("https://")) {
+            val cleanTitle = query.substringAfterLast("/").substringBefore("?").replace("-", " ").ifBlank { query }
+            return listOf(newMovieSearchResponse(cleanTitle, query, TvType.Movie))
         }
-        val q = query.replace(" ", "+")
+        if (configs.isEmpty()) return emptyList()
+
+        val q = query.trim().replace(Regex("\\s+"), "+")
         val templates = listOf("?s=", "search?q=", "szukaj?q=", "api/search?q=")
-        val out = mutableListOf<SearchResponse>()
-        val seen = mutableSetOf<String>()
-        for (cfg in configs) {
-            if (cfg.host in deadSites) continue
-            if (isSinkhole(cfg.host)) { deadSites.add(cfg.host); continue }
-            for (t in templates) {
-                try {
-                    val url = cfg.base + "/" + t + q
-                    val doc = app.get(url, headers = if (cfg.cookie.isNotBlank()) mapOf("Cookie" to cfg.cookie) else emptyMap(), interceptor = interceptor).document
-                    val hits = doc.select("article, div.post, div.item, a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]")
-                    if (hits.isNotEmpty()) {
-                        hits.forEach { el ->
-                            val a = el.selectFirst("a[href]") ?: return@forEach
-                            val href = a.attr("href")
-                            if (href.isBlank()) return@forEach
-                            val abs = if (href.startsWith("http")) href else cfg.base + "/" + href.trimStart('/')
-                            if (!seen.add(abs)) return@forEach
-                            val title = a.text().trim().ifBlank { href.substringAfterLast("/").replace("-", " ") }
-                            val type = if (abs.contains("/series/", true) || abs.contains("/serial/", true)) TvType.TvSeries else TvType.Movie
-                            val poster = a.selectFirst("img")?.attr("src")?.let { if (it.startsWith("http")) it else cfg.base + "/" + it.trimStart('/') }
-                            out.add(newMovieSearchResponse(title, abs, type) { this.posterUrl = poster })
+        val seen = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
+
+        val allHits = coroutineScope {
+            ordered.map { cfg ->
+                async {
+                    if (isSiteDead(cfg)) return@async emptyList<SearchResponse>()
+                    val siteHits = mutableListOf<SearchResponse>()
+                    for (t in templates) {
+                        val url = cfg.base.trimEnd('/') + "/" + t + q
+                        val doc = getDoc(url, referer = cfg.base + "/", timeoutMs = 9_000L) ?: continue
+                        val els = doc.select(
+                            "article, div.post, div.item, div.movie-card, a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]"
+                        )
+                        if (els.isNotEmpty()) {
+                            val parsed = parseSearchElements(els, cfg.base, cfg.site, seen)
+                            if (parsed.isNotEmpty()) {
+                                siteHits.addAll(parsed)
+                                break
+                            }
                         }
-                        break
                     }
-                } catch (e: Exception) { }
-            }
+                    siteHits
+                }
+            }.awaitAll().flatten()
         }
-        return out.distinctBy { it.url }
+
+        return allHits.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
         val doc = getDoc(url) ?: return null
-        val host = url.substringAfter("://").substringBefore("/")
+        val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
         val cfg = configFor(host)
         val base = cfg?.base ?: mainUrl.trimEnd('/')
-        val title = doc.selectFirst("h1")?.text()?.trim()?.ifBlank { null } ?: doc.title().substringBefore("|").trim()
-        val poster = doc.selectFirst("img[src*=poster], img[src*=cover], img[src*=images]")?.attr("src")?.let {
-            if (it.startsWith("http")) it else "$base/${it.trimStart('/')}"
+        val title = doc.selectFirst("h1")?.text()?.trim()?.ifBlank { null }
+            ?: doc.title().substringBefore("|").substringBefore("-").trim()
+        val poster = doc.selectFirst("img[src*=poster], img[src*=cover], img[src*=images], img[data-src]")?.let { img ->
+            val raw = img.attr("data-src").ifBlank { img.attr("src") }
+            if (raw.isNotBlank() && !raw.startsWith("data:")) absUrl(base, raw) else null
         }
         val plot = doc.selectFirst(".description, .plot, [itemprop=description], p")?.text()?.trim()
         val eps = doc.select("a[href*=odcinek], a[href*=episode], a[href*=sezon]").mapIndexedNotNull { i, el ->
-            val u = el.attr("href")
+            val u = el.attr("href").trim()
             if (u.isBlank()) null else {
-                val abs = if (u.startsWith("http")) u else "$base/${u.trimStart('/')}"
+                val abs = absUrl(base, u)
                 newEpisode(abs) { this.name = el.text().trim().ifBlank { "Odcinek ${i + 1}" } }
             }
         }
         return if (eps.isEmpty()) {
-            newMovieLoadResponse(title, url, TvType.Movie, url) { this.posterUrl = poster; this.plot = plot }
+            newMovieLoadResponse(title, url, TvType.Movie, url) {
+                this.posterUrl = poster
+                this.plot = plot
+            }
         } else {
-            newTvSeriesLoadResponse(title, url, TvType.TvSeries, eps) { this.posterUrl = poster; this.plot = plot }
+            newTvSeriesLoadResponse(title, url, TvType.TvSeries, eps) {
+                this.posterUrl = poster
+                this.plot = plot
+            }
         }
     }
 
@@ -132,24 +264,38 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val host = data.substringAfter("://").substringBefore("/")
+        val host = data.substringAfter("://").substringBefore("/").substringBefore(":")
         val cfg = configFor(host)
         val base = cfg?.base ?: mainUrl.trimEnd('/')
         var added = false
         if (host.contains("maxvod", true)) {
-            try { added = resolveMaxVod(data, base, cfg?.cookie ?: "", subtitleCallback, callback) } catch (e: Exception) { Log.w("AiRouter", "maxvod ${e.message}") }
+            try {
+                added = resolveMaxVod(data, base, cfg?.cookie ?: "", subtitleCallback, callback)
+            } catch (e: Exception) {
+                Log.w("AiRouter", "maxvod ${e.message}")
+            }
             if (added) return true
         }
         val doc = getDoc(data) ?: return false
         doc.select("video source[src]").forEach { s ->
-            val file = s.attr("src").let { if (it.startsWith("http")) it else "$base/${it.trimStart('/')}" }
-            if (file.contains(".m3u8", true)) M3u8Helper.generateM3u8(name, file, data).forEach(callback)
-            else callback.invoke(newExtractorLink(name, name, file, ExtractorLinkType.VIDEO) { this.referer = data })
+            val rawSrc = s.attr("src").trim()
+            if (rawSrc.isBlank()) return@forEach
+            val file = absUrl(base, rawSrc)
+            if (file.contains(".m3u8", true)) {
+                M3u8Helper.generateM3u8(name, file, data).forEach(callback)
+            } else {
+                callback.invoke(newExtractorLink(name, name, file, ExtractorLinkType.VIDEO) { this.referer = data })
+            }
             added = true
         }
         doc.select("iframe[src]").forEach { ifr ->
-            val src = ifr.attr("src").let { if (it.startsWith("http")) it else "$base/${it.trimStart('/')}" }
-            try { loadExtractor(src, data, subtitleCallback, callback); added = true } catch (_: Exception) { }
+            val rawSrc = ifr.attr("src").trim()
+            if (rawSrc.isBlank()) return@forEach
+            val src = absUrl(base, rawSrc)
+            try {
+                loadExtractor(src, data, subtitleCallback, callback)
+                added = true
+            } catch (_: Exception) { }
         }
         return added
     }
@@ -162,10 +308,18 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val h = if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap()
-        val movieDoc = try { app.get(movieUrl, headers = h, interceptor = interceptor).document } catch (e: Exception) { return false }
-        val iframe = movieDoc.selectFirst("iframe[src]")?.attr("src") ?: return false
-        val playerUrl = if (iframe.startsWith("http")) iframe else "$base/${iframe.trimStart('/')}"
-        val playerHtml = try { app.get(playerUrl, referer = movieUrl, headers = h, interceptor = interceptor).text } catch (e: Exception) { return false }
+        val movieDoc = try {
+            app.get(movieUrl, headers = h, interceptor = interceptor).document
+        } catch (e: Exception) {
+            return false
+        }
+        val iframe = movieDoc.selectFirst("iframe[src]")?.attr("src")?.trim() ?: return false
+        val playerUrl = absUrl(base, iframe)
+        val playerHtml = try {
+            app.get(playerUrl, referer = movieUrl, headers = h, interceptor = interceptor).text
+        } catch (e: Exception) {
+            return false
+        }
         val sourcesMatch = Regex("SOURCES\\s*=\\s*(\\[[^\\]]+\\])").find(playerHtml) ?: return false
         val sources = org.json.JSONArray(sourcesMatch.groupValues[1])
         val uuids = LinkedHashSet<String>()
@@ -177,24 +331,39 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         uuids.forEach { uuid ->
             try {
                 val apiResp = app.get(
-                    "$base/api/player/url/$uuid",
+                    "${base.trimEnd('/')}/api/player/url/$uuid",
                     referer = playerUrl,
                     headers = h + mapOf("Accept" to "application/json", "X-Requested-With" to "XMLHttpRequest"),
                     interceptor = interceptor
                 ).text
                 val playPath = org.json.JSONObject(apiResp).optString("url")
                 if (playPath.isNotBlank()) {
-                    val playUrl = if (playPath.startsWith("http")) playPath else "$base/${playPath.trimStart('/')}"
+                    val playUrl = absUrl(base, playPath)
                     val playHtml = app.get(playUrl, referer = playerUrl, headers = h, interceptor = interceptor).text
-                    Regex("<meta[^>]+http-equiv=['\"]refresh['\"][^>]+content=['\"][^'\"]*url=['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE).find(playHtml)?.let { mr ->
-                        val stream = mr.groupValues[1]
-                        if (stream.startsWith("http") && (stream.contains(".mp4") || stream.contains(".m3u8") || stream.contains(":4545") || stream.contains("5.187"))) {
-                            callback.invoke(newExtractorLink(name, name, stream, ExtractorLinkType.VIDEO) { this.referer = base + "/" })
-                            found = true
+                    Regex("<meta[^>]+http-equiv=['\"]refresh['\"][^>]+content=['\"][^'\"]*url=['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE)
+                        .find(playHtml)?.let { mr ->
+                            val stream = mr.groupValues[1].trim()
+                            if (stream.startsWith("http") && (
+                                    stream.contains(".mp4", true) ||
+                                        stream.contains(".m3u8", true) ||
+                                        stream.contains(":4545") ||
+                                        stream.contains("5.187")
+                                )
+                            ) {
+                                if (stream.contains(".m3u8", true)) {
+                                    M3u8Helper.generateM3u8(name, stream, base.trimEnd('/') + "/").forEach(callback)
+                                } else {
+                                    callback.invoke(newExtractorLink(name, name, stream, ExtractorLinkType.VIDEO) {
+                                        this.referer = base.trimEnd('/') + "/"
+                                    })
+                                }
+                                found = true
+                            }
                         }
-                    }
                 }
-            } catch (e: Exception) { Log.w("AiRouter", "uuid $uuid ${e.message}") }
+            } catch (e: Exception) {
+                Log.w("AiRouter", "uuid $uuid ${e.message}")
+            }
         }
         return found
     }
