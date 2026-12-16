@@ -1,6 +1,7 @@
 [
   {
     "internalName": "AiRouterProvider",
+    "name": "AiRouter Provider",
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/AiRouterProvider.cs3",
     "version": 1,
     "description": "Universal AI-powered router provider",
