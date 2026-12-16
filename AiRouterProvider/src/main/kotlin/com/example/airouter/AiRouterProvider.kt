@@ -200,8 +200,7 @@ class AiRouterProvider(private val sites: List<String>, private val cookie: Stri
             try {
                 val apiResp = app.get(
                     mainUrl.trimEnd('/') + "/api/player/url/$uuid",
-                    referer = playerUrl, headers = if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap(),
-                    headers = mapOf("Accept" to "application/json", "X-Requested-With" to "XMLHttpRequest"),
+                    referer = playerUrl, headers = mapOf("Accept" to "application/json", "X-Requested-With" to "XMLHttpRequest") + (if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap()),
                     interceptor = interceptor
                 ).text
                 val playPath = org.json.JSONObject(apiResp).optString("url")
