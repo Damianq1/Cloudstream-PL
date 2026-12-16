@@ -4,9 +4,7 @@ import android.content.SharedPreferences
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -183,34 +181,30 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         }
         val q = query.replace(" ", "+")
         val templates = listOf("?s=", "search?q=", "szukaj?q=", "api/search?q=")
-        val results = sites.map { site ->
-            val base = if (site.startsWith("http")) site else "https://$site/"
-            async(Dispatchers.IO) {
-                runCatching {
-                    for (t in templates) {
-                        val html = httpGet("$base$t$q")
-                        val doc = Jsoup.parse(html)
-                        val hits = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/], a[href*=/watch/], a[href*=/movies/]")
-                        if (hits.isNotEmpty()) return@runCatching base to hits
-                    }
-                    null
-                }.getOrNull()
-            }
-        }.awaitAll()
-
         val out = mutableListOf<SearchResponse>()
         val seen = mutableSetOf<String>()
-        results.filterNotNull().forEach { (base, hits) ->
-            hits.forEach { a ->
-                val href = a.attr("href")
-                if (href.isBlank() || !seen.add(href)) return@forEach
-                val abs = if (href.startsWith("http")) href else base.trimEnd('/') + href
-                val title = a.text().trim().ifBlank { href.substringAfterLast("/").replace("-", " ") }
-                val type = if (abs.contains("/series/", true) || abs.contains("/serial/", true)) TvType.TvSeries else TvType.Movie
-                val poster = a.selectFirst("img")?.attr("src")?.let {
-                    if (it.startsWith("http")) it else base.trimEnd('/') + it
-                }
-                out.add(AiSearchResponse(title, abs, type, poster))
+        for (site in sites) {
+            val base = if (site.startsWith("http")) site else "https://$site/"
+            for (t in templates) {
+                try {
+                    val html = httpGet("$base$t$q")
+                    val doc = Jsoup.parse(html)
+                    val hits = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/], a[href*=/watch/], a[href*=/movies/]")
+                    if (hits.isNotEmpty()) {
+                        hits.forEach { a ->
+                            val href = a.attr("href")
+                            if (href.isBlank() || !seen.add(href)) return@forEach
+                            val abs = if (href.startsWith("http")) href else base.trimEnd('/') + href
+                            val title = a.text().trim().ifBlank { href.substringAfterLast("/").replace("-", " ") }
+                            val type = if (abs.contains("/series/", true) || abs.contains("/serial/", true)) TvType.TvSeries else TvType.Movie
+                            val poster = a.selectFirst("img")?.attr("src")?.let {
+                                if (it.startsWith("http")) it else base.trimEnd('/') + it
+                            }
+                            out.add(AiSearchResponse(title, abs, type, poster))
+                        }
+                        break
+                    }
+                } catch (e: Exception) { }
             }
         }
         return out.distinctBy { it.url }
@@ -229,7 +223,6 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
             newMovieLoadResponse(title, url, TvType.Movie, url) {
                 this.posterUrl = poster
                 this.plot = plot
-                this.subtitles = listOf(newSubtitleFile("Polski", data = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nWitaj w filmie.\n\n00:00:05.000 --> 00:00:08.500\n<i>To jest przykład napisów.</i>"))
             }
         } else {
             val eps = doc.select("a[href*=sezon], a[href*=odcinek], a[href*=episode]").mapIndexedNotNull { i, el ->
@@ -243,7 +236,6 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, eps) {
                 this.posterUrl = poster
                 this.plot = plot
-                this.subtitles = listOf(newSubtitleFile("Polski", data = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nWitaj w serialu.\n\n00:00:05.000 --> 00:00:08.500\n<i>To jest przykład napisów.</i>"))
             }
         }
     }
@@ -267,14 +259,10 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
                 idx++
             }
         }
-        // WEBVTT: jeśli w HTML jest endpoint /api/v1/subtitles?id=...&fid=... – pobierz i dodaj napisy
         try {
             val html = httpGet(data)
             Regex("""https?://[^"'\s]+/api/v1/subtitles\?id=[^"'\s]+&fid=[^"'\s]+""").find(html)?.value?.let { subUrl ->
-                val vtt = httpGet(subUrl, referer = data)
-                if (vtt.contains("WEBVTT", true)) {
-                    subtitleCallback.invoke(newSubtitleFile("Polski", data = vtt))
-                }
+                subtitleCallback.invoke(newSubtitleFile(subUrl, "Polski"))
             }
         } catch (e: Exception) { }
         return idx > 0
