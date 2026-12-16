@@ -1,38 +1,21 @@
-name: Build Cloudstream Plugins
-
-on:
-  push:
-    branches: [ main, master ]
-  workflow_dispatch:
-
+name: Build
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew && echo "✅ SUKCES: chmod gradlew" || { echo "❌ BŁĄD: chmod"; exit 1; }
-
-      - name: Build plugins
-        run: ./gradlew make --no-daemon && echo "✅ SUKCES: gradlew make" || { echo "❌ BŁĄD: build"; exit 1; }
-
-      - name: Copy .cs3 to builds
-        run: |
-          mkdir -p builds
-          find . -name "*.cs3" -exec cp {} builds/ \;
-          ls -la builds/ && echo "✅ SUKCES: skopiowano pliki .cs3" || { echo "❌ BŁĄD: kopiowanie"; exit 1; }
-
-      - name: Deploy to builds branch
-        uses: peaceiris/actions-gh-pages@v4
+      - run: chmod +x gradlew
+      - run: ./gradlew make --no-daemon
+      - run: mkdir -p builds && find . -name "*.cs3" -exec cp {} builds/ \;
+      - uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./builds
           publish_branch: builds
-          keep_files: false
