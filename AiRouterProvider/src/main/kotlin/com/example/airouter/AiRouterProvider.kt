@@ -116,43 +116,47 @@ class AiRouterProvider(
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val doc = app.get(data, interceptor = interceptor).document
-
-        // 1) <video><source> – bezpośredni strumień
-        doc.select("video source[src]").forEach { s ->
-            val file = s.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
-            val label = s.attr("label").ifBlank { null }
-            if (file.contains(".m3u8", true)) {
-                M3u8Helper.generateM3u8(name, file, data).forEach(callback)
-            } else {
-                callback.invoke(
-                    newExtractorLink(name, name, file, ExtractorLinkType.VIDEO) {
-                        this.referer = data
-                        this.quality = getQualityFromName(label)
-                    }
-                )
+        var added = false
+        // 1) maxvod dedykowany resolver
+        if (data.contains("maxvod.", true) || mainUrl.contains("maxvod.", true)) {
+            try {
+                resolveMaxVod(data, subtitleCallback, callback)
+                added = true
+            } catch (e: Exception) {
+                android.util.Log.w("AiRouter", "resolveMaxVod: ${e.message}", e)
             }
         }
-
-        // 2) <track> – napisy (tylko URL)
-        doc.select("video track[src], track[kind=subtitles][src], track[kind=captions][src]").forEach { t ->
-            val subUrl = t.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
-            val label = t.attr("label").ifBlank { t.attr("srclang").ifBlank { "Polski" } }
-            subtitleCallback.invoke(SubtitleFile(label, subUrl))
+        // 2) generyczny skan HTML (video source, iframe, track)
+        try {
+            val doc = app.get(data, interceptor = interceptor).document
+            doc.select("video source[src]").forEach { s ->
+                val file = s.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
+                val label = s.attr("label").ifBlank { null }
+                if (file.contains(".m3u8", true)) {
+                    M3u8Helper.generateM3u8(name, file, data).forEach(callback)
+                } else {
+                    callback.invoke(
+                        newExtractorLink(name, name, file, ExtractorLinkType.VIDEO) {
+                            this.referer = data
+                            this.quality = getQualityFromName(label)
+                        }
+                    )
+                }
+                added = true
+            }
+            doc.select("video track[src], track[kind=subtitles][src], track[kind=captions][src]").forEach { t ->
+                val subUrl = t.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
+                val label = t.attr("label").ifBlank { t.attr("srclang").ifBlank { "Polski" } }
+                subtitleCallback.invoke(SubtitleFile(label, subUrl))
+            }
+            doc.select("iframe[src]").forEach { ifr ->
+                val src = ifr.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
+                try { loadExtractor(src, data, subtitleCallback, callback); added = true } catch (_: Exception) { }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("AiRouter", "loadLinks: ${e.message}", e)
         }
-
-        // 3) iframe – deleguj do wbudowanych ekstraktorów CloudStream
-        doc.select("iframe[src]").forEach { ifr ->
-            val src = ifr.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
-            try { loadExtractor(src, data, subtitleCallback, callback) } catch (_: Exception) { }
-        }
-
-        // 4) maxvod: dedykowany resolver
-        if (data.contains("maxvod.", true) || mainUrl.contains("maxvod.", true)) {
-            resolveMaxVod(data, subtitleCallback, callback)
-        }
-
-        return true
+        return added
     }
 
     private suspend fun resolveMaxVod(
