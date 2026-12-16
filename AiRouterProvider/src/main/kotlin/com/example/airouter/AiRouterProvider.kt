@@ -1,206 +1,76 @@
 package com.example.airouter
 
-import android.content.SharedPreferences
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.newExtractorLink
-import org.json.JSONArray
-import org.json.JSONObject
+import com.lagradost.cloudstream3.network.CloudflareKiller
+import com.lagradost.cloudstream3.utils.*
+import okhttp3.Interceptor
+import okhttp3.Response
 import org.jsoup.Jsoup
-import java.io.BufferedReader
-import java.net.CookieHandler
-import java.net.CookieManager
-import java.net.CookiePolicy
-import java.net.HttpURLConnection
-import java.net.URL
+import org.jsoup.nodes.Element
 
-class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
-    override var name: String = "AiRouter"
-    override val hasMainPage: Boolean = false
-    override val supportedTypes: Set<TvType> = setOf(TvType.Movie, TvType.TvSeries)
+class AiRouterProvider(
+    private val sites: List<String>
+) : MainAPI() {
+    override var name = "AiRouter"
+    override var lang = "pl"
+    override var mainUrl = sites.firstOrNull()?.let { if (it.startsWith("http")) it else "https://$it/" } ?: ""
+    override val hasMainPage = false
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
-    private val sites: List<String> by lazy {
-        (prefs.getString("site", "") ?: "").split(";").map { it.trim() }.filter { it.isNotBlank() }
-    }
+    private val cfKiller by lazy { CloudflareKiller() }
+    private val interceptor by lazy { CfInterceptor(cfKiller) }
 
-    override var mainUrl: String
-        get() = sites.firstOrNull()?.let { if (it.startsWith("http")) it else "https://$it/" } ?: ""
-        set(_) {}
-
-    init {
-        if (CookieHandler.getDefault() == null) {
-            CookieHandler.setDefault(CookieManager(null, CookiePolicy.ACCEPT_ALL))
-        }
-    }
-
-    private val UA = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-    private fun baseOf(u: String) = if (u.contains("://")) u.substringBefore("/").let { if (it.startsWith("http")) it else "https://$it" } else "https://$u"
-
-    private val streamRegex = Regex("""https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mpd|ts)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
-
-    private fun httpGet(url: String, referer: String? = null, extraHeaders: Map<String, String> = emptyMap()): String {
-        var attempt = 0
-        while (true) {
-            try {
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.requestMethod = "GET"
-                conn.connectTimeout = 30000
-                conn.readTimeout = 60000
-                conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", UA)
-                conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                conn.setRequestProperty("Accept-Language", "pl-PL,pl;q=0.9,en;q=0.8")
-                if (referer != null) conn.setRequestProperty("Referer", referer)
-                extraHeaders.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-                return conn.inputStream.bufferedReader().use(BufferedReader::readText)
-            } catch (e: Exception) {
-                attempt++
-                if (attempt >= 3) throw e
-                Thread.sleep(2000L * attempt)
+    class CfInterceptor(private val killer: CloudflareKiller) : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val req = chain.request()
+            val res = chain.proceed(req)
+            val body = res.peekBody(1024 * 1024).string()
+            val title = Jsoup.parse(body).select("title").text()
+            if (title == "Just a moment...") {
+                return killer.intercept(chain)
             }
+            return res
         }
     }
 
-    private data class ScanResult(
-        val streams: LinkedHashSet<String>,
-        val frames: LinkedHashSet<String>
-    )
-
-    private fun extractByPatterns(html: String): ScanResult {
-        val streams = LinkedHashSet<String>()
-        val frames = LinkedHashSet<String>()
-        listOf(
-            Regex("""url=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
-            Regex("""<meta[^>]+property=['"]og:video[^'"]*['"][^>]+content=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
-            Regex("""(?:file|source|src)\s*[:=]\s*['"](https?://[^'"]+)['"]""", RegexOption.IGNORE_CASE),
-            Regex("""data-(?:src|video|player|file|stream|url)\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
-            streamRegex
-        ).forEach { r ->
-            r.findAll(html).forEach { m ->
-                val v = m.groupValues.getOrElse(1) { m.value }
-                if (v.startsWith("http")) streams.add(v)
-                else if (v.startsWith("/")) streams.add(baseOf(mainUrl).trimEnd('/') + v)
-            }
+    private fun Element.toResult(base: String): SearchResponse? {
+        val a = selectFirst("a[href]") ?: return null
+        val href = a.attr("href")
+        if (href.isBlank()) return null
+        val abs = if (href.startsWith("http")) href else base.trimEnd('/') + href
+        val title = selectFirst("img")?.attr("alt")?.ifBlank { null }
+            ?: a.text().ifBlank { null } ?: return null
+        val poster = selectFirst("img")?.attr("src")?.let {
+            if (it.startsWith("http")) it else base.trimEnd('/') + it
         }
-        Regex("""<iframe[^>]+src=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE).findAll(html).forEach { m ->
-            val v = m.groupValues[1]
-            frames.add(if (v.startsWith("http")) v else baseOf(mainUrl).trimEnd('/') + v)
+        val type = if (abs.contains("/series/", true) || abs.contains("/serial/", true)) TvType.TvSeries else TvType.Movie
+        return newMovieSearchResponse(title, abs, type) {
+            this.posterUrl = poster
+            this.posterHeaders = cfKiller.getCookieHeaders(base).toMap()
         }
-        return ScanResult(streams, frames)
-    }
-
-    private fun crawl(url: String, depth: Int, out: LinkedHashSet<String>, visited: MutableSet<String>, referer: String) {
-        if (depth > 3 || !visited.add(url)) return
-        val html = try { httpGet(url, referer = referer) } catch (e: Exception) { return }
-        Regex("""SOURCES\s*=\s*(\[[^\]]+\])""").find(html)?.let { sm ->
-            runCatching { JSONArray(sm.groupValues[1]) }.getOrNull()?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    listOf("file", "url", "src", "link").forEach { k ->
-                        val v = o.optString(k)
-                        if (v.startsWith("http")) out.add(v)
-                    }
-                }
-            }
-        }
-        Regex("""['"]/?api/player/url/([A-Za-z0-9\-_]+)['"]""").findAll(html).forEach { m ->
-            val api = baseOf(mainUrl).trimEnd('/') + "/api/player/url/" + m.groupValues[1]
-            try {
-                val j = JSONObject(httpGet(api, referer = url, extraHeaders = mapOf(
-                    "Accept" to "application/json",
-                    "X-Requested-With" to "XMLHttpRequest"
-                )))
-                listOf("url", "file", "src").forEach { k ->
-                    val v = j.optString(k)
-                    if (v.startsWith("http")) out.add(v)
-                    else if (v.startsWith("/")) out.add(baseOf(mainUrl).trimEnd('/') + v)
-                }
-            } catch (e: Exception) { }
-        }
-        val r = extractByPatterns(html)
-        r.streams.forEach { out.add(it) }
-        r.frames.forEach { crawl(it, depth + 1, out, visited, referer = it) }
-    }
-
-    private fun resolveMaxVod(movieUrl: String): List<String> {
-        val out = LinkedHashSet<String>()
-        try {
-            val movieHtml = httpGet(movieUrl)
-            val iframeMatch = Regex("""<iframe[^>]+src=['"]([^'"]+)['"]""").find(movieHtml)
-            val playerPath = iframeMatch?.groupValues?.get(1)
-            if (playerPath.isNullOrBlank()) return emptyList()
-            val playerUrl = if (playerPath.startsWith("http")) playerPath else baseOf(mainUrl).trimEnd('/') + playerPath
-            val playerHtml = httpGet(playerUrl, referer = movieUrl)
-            val sourcesMatch = Regex("""SOURCES\s*=\s*(\[[^\]]+\])""").find(playerHtml) ?: return emptyList()
-            val sources = try { JSONArray(sourcesMatch.groupValues[1]) } catch (e: Exception) { return emptyList() }
-            val uuids = LinkedHashSet<String>()
-            for (i in 0 until sources.length()) {
-                val u = sources.getJSONObject(i).optString("uuid")
-                if (u.isNotBlank()) uuids.add(u)
-            }
-            uuids.forEach { uuid ->
-                try {
-                    val apiUrl = baseOf(mainUrl).trimEnd('/') + "/api/player/url/$uuid"
-                    val apiResp = httpGet(apiUrl, referer = playerUrl, extraHeaders = mapOf(
-                        "Accept" to "application/json",
-                        "X-Requested-With" to "XMLHttpRequest"
-                    ))
-                    val playPath = try { JSONObject(apiResp).optString("url") } catch (e: Exception) { "" }
-                    if (playPath.isNotBlank()) {
-                        val playUrl = if (playPath.startsWith("http")) playPath else baseOf(mainUrl).trimEnd('/') + playPath
-                        val playHtml = httpGet(playUrl, referer = playerUrl)
-                        val mr = Regex("""url=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE).find(playHtml)
-                        if (mr != null) {
-                            val stream = mr.groupValues[1]
-                            if (stream.startsWith("http")) out.add(stream)
-                        }
-                    }
-                } catch (e: Exception) { }
-            }
-        } catch (e: Exception) { }
-        return out.toList()
-    }
-
-    private data class AiSearchResponse(
-        override var name: String,
-        override var url: String,
-        override var type: TvType?,
-        override var posterUrl: String? = null
-    ) : SearchResponse {
-        override var apiName: String = "AiRouter"
-        override var posterHeaders: Map<String, String>? = null
-        override var id: Int? = null
-        override var quality: SearchQuality? = null
-        override var score: Score? = null
     }
 
     override suspend fun search(query: String): List<SearchResponse>? {
         if (query.startsWith("http")) {
-            return listOf(AiSearchResponse(query.substringAfterLast("/").replace("-", " "), query, TvType.Movie, null))
+            return listOf(newMovieSearchResponse(
+                query.substringAfterLast("/").replace("-", " "), query, TvType.Movie
+            ) {})
         }
-        val q = query.replace(" ", "+")
         val templates = listOf("?s=", "search?q=", "szukaj?q=", "api/search?q=")
+        val q = query.replace(" ", "+")
         val out = mutableListOf<SearchResponse>()
         val seen = mutableSetOf<String>()
         for (site in sites) {
             val base = if (site.startsWith("http")) site else "https://$site/"
             for (t in templates) {
                 try {
-                    val html = httpGet("$base$t$q")
-                    val doc = Jsoup.parse(html)
-                    val hits = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/], a[href*=/watch/], a[href*=/movies/]")
+                    val doc = app.get("$base$t$q", interceptor = interceptor).document
+                    val hits = doc.select("article, div.post, div.item, a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]")
                     if (hits.isNotEmpty()) {
-                        hits.forEach { a ->
-                            val href = a.attr("href")
-                            if (href.isBlank() || !seen.add(href)) return@forEach
-                            val abs = if (href.startsWith("http")) href else base.trimEnd('/') + href
-                            val title = a.text().trim().ifBlank { href.substringAfterLast("/").replace("-", " ") }
-                            val type = if (abs.contains("/series/", true) || abs.contains("/serial/", true)) TvType.TvSeries else TvType.Movie
-                            val poster = a.selectFirst("img")?.attr("src")?.let {
-                                if (it.startsWith("http")) it else base.trimEnd('/') + it
+                        hits.forEach { el ->
+                            el.toResult(base)?.let { r ->
+                                if (seen.add(r.url)) out.add(r)
                             }
-                            out.add(AiSearchResponse(title, abs, type, poster))
                         }
                         break
                     }
@@ -211,30 +81,30 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val html = httpGet(url)
-        val doc = Jsoup.parse(html)
-        val title = doc.selectFirst("h1")?.text()?.trim()?.ifBlank { null } ?: doc.title().substringBefore("|").trim()
-        val poster = doc.selectFirst("img[src*=poster], img[src*=images], img[src*=cover]")?.attr("src")?.let {
-            if (it.startsWith("http")) it else baseOf(mainUrl).trimEnd('/') + it
+        val doc = app.get(url, interceptor = interceptor).document
+        val title = doc.selectFirst("h1")?.text()?.trim()?.ifBlank { null }
+            ?: doc.title().substringBefore("|").trim()
+        val poster = doc.selectFirst("img[src*=poster], img[src*=cover], img[src*=images]")?.attr("src")?.let {
+            if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it
         }
-        val plot = doc.selectFirst("p, .description, .plot, [itemprop=description]")?.text()?.trim()
-        val type = if (url.contains("/series/", true) || url.contains("/serial/", true)) TvType.TvSeries else TvType.Movie
-        return if (type == TvType.Movie) {
+        val plot = doc.selectFirst(".description, .plot, [itemprop=description], p")?.text()?.trim()
+        val eps = doc.select("a[href*=odcinek], a[href*=episode], a[href*=sezon]").mapIndexedNotNull { i, el ->
+            val u = el.attr("href")
+            if (u.isBlank()) null else {
+                val abs = if (u.startsWith("http")) u else mainUrl.trimEnd('/') + u
+                newEpisode(abs) { this.name = el.text().trim().ifBlank { "Odcinek ${i + 1}" } }
+            }
+        }
+        return if (eps.isEmpty()) {
             newMovieLoadResponse(title, url, TvType.Movie, url) {
                 this.posterUrl = poster
+                this.posterHeaders = cfKiller.getCookieHeaders(mainUrl).toMap()
                 this.plot = plot
             }
         } else {
-            val eps = doc.select("a[href*=sezon], a[href*=odcinek], a[href*=episode]").mapIndexedNotNull { i, el ->
-                val u = el.attr("href")
-                if (u.isBlank()) null else {
-                    val abs = if (u.startsWith("http")) u else baseOf(mainUrl).trimEnd('/') + u
-                    newEpisode(abs) { this.name = "Odcinek ${i + 1}" }
-                }
-            }.toMutableList()
-            if (eps.isEmpty()) eps.add(newEpisode(url) { this.name = "Odtwórz" })
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, eps) {
                 this.posterUrl = poster
+                this.posterHeaders = cfKiller.getCookieHeaders(mainUrl).toMap()
                 this.plot = plot
             }
         }
@@ -246,46 +116,90 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val found = LinkedHashSet<String>()
-        val visited = mutableSetOf<String>()
-        try { crawl(data, 0, found, visited, referer = data) } catch (e: Exception) { }
-        if (found.isEmpty() && (data.contains("maxvod.", true) || mainUrl.contains("maxvod.", true))) {
-            try { found.addAll(resolveMaxVod(data)) } catch (e: Exception) { }
-        }
-        var idx = 0
-        found.forEach { u ->
-            if (u.startsWith("http") && !u.contains("<")) {
-                callback.invoke(buildLink(u, idx, referer = data))
-                idx++
+        val doc = app.get(data, interceptor = interceptor).document
+
+        // 1) <video><source> – bezpośredni strumień
+        doc.select("video source[src]").forEach { s ->
+            val file = s.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
+            val label = s.attr("label").ifBlank { null }
+            if (file.contains(".m3u8", true)) {
+                M3u8Helper.generateM3u8(name, file, data).forEach(callback)
+            } else {
+                callback.invoke(
+                    newExtractorLink(name, name, file, ExtractorLinkType.VIDEO) {
+                        this.referer = data
+                        this.quality = getQualityFromName(label)
+                    }
+                )
             }
         }
-        try {
-            val html = httpGet(data)
-            Regex("""https?://[^"'\s]+/api/v1/subtitles\?id=[^"'\s]+&fid=[^"'\s]+""").find(html)?.value?.let { subUrl ->
-                subtitleCallback.invoke(newSubtitleFile(subUrl, "Polski"))
-            }
-        } catch (e: Exception) { }
-        return idx > 0
+
+        // 2) <track> – napisy (tylko URL)
+        doc.select("video track[src], track[kind=subtitles][src], track[kind=captions][src]").forEach { t ->
+            val subUrl = t.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
+            val label = t.attr("label").ifBlank { t.attr("srclang").ifBlank { "Polski" } }
+            subtitleCallback.invoke(SubtitleFile(label, subUrl))
+        }
+
+        // 3) iframe – deleguj do wbudowanych ekstraktorów CloudStream
+        doc.select("iframe[src]").forEach { ifr ->
+            val src = ifr.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
+            try { loadExtractor(src, data, subtitleCallback, callback) } catch (_: Exception) { }
+        }
+
+        // 4) maxvod: dedykowany resolver
+        if (data.contains("maxvod.", true) || mainUrl.contains("maxvod.", true)) {
+            resolveMaxVod(data, subtitleCallback, callback)
+        }
+
+        return true
     }
 
-    private suspend fun buildLink(url: String, idx: Int, referer: String): ExtractorLink {
-        val type = when {
-            url.contains(".m3u8", true) -> ExtractorLinkType.M3U8
-            url.contains(".mpd", true) -> ExtractorLinkType.DASH
-            else -> null
-        }
-        val label = when (type) {
-            ExtractorLinkType.M3U8 -> "AI HLS ${idx + 1}"
-            ExtractorLinkType.DASH -> "AI DASH ${idx + 1}"
-            else -> "AI Stream ${idx + 1}"
-        }
-        return newExtractorLink(source = "AiRouter", name = label, url = url, type = type) {
-            this.referer = referer
-            this.headers = mapOf(
-                "User-Agent" to UA,
-                "Referer" to referer,
-                "Origin" to baseOf(referer)
-            )
-        }
+    private suspend fun resolveMaxVod(
+        movieUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        try {
+            val movieDoc = app.get(movieUrl, interceptor = interceptor).document
+            val iframe = movieDoc.selectFirst("iframe[src]")?.attr("src") ?: return
+            val playerUrl = if (iframe.startsWith("http")) iframe else mainUrl.trimEnd('/') + iframe
+            val playerHtml = app.get(playerUrl, referer = movieUrl, interceptor = interceptor).text
+            val sourcesMatch = Regex("""SOURCES\s*=\s*(\[[^\]]+\])""").find(playerHtml) ?: return
+            val sources = org.json.JSONArray(sourcesMatch.groupValues[1])
+            val uuids = LinkedHashSet<String>()
+            for (i in 0 until sources.length()) {
+                val u = sources.getJSONObject(i).optString("uuid")
+                if (u.isNotBlank()) uuids.add(u)
+            }
+            uuids.forEach { uuid ->
+                try {
+                    val apiResp = app.get(
+                        mainUrl.trimEnd('/') + "/api/player/url/$uuid",
+                        referer = playerUrl,
+                        headers = mapOf(
+                            "Accept" to "application/json",
+                            "X-Requested-With" to "XMLHttpRequest"
+                        ),
+                        interceptor = interceptor
+                    ).text
+                    val playPath = org.json.JSONObject(apiResp).optString("url")
+                    if (playPath.isNotBlank()) {
+                        val playUrl = if (playPath.startsWith("http")) playPath else mainUrl.trimEnd('/') + playPath
+                        val playHtml = app.get(playUrl, referer = playerUrl, interceptor = interceptor).text
+                        Regex("""url=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE).find(playHtml)?.let { mr ->
+                            val stream = mr.groupValues[1]
+                            if (stream.startsWith("http")) {
+                                callback.invoke(
+                                    newExtractorLink(name, name, stream, ExtractorLinkType.VIDEO) {
+                                        this.referer = mainUrl
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } catch (e: Exception) { }
+            }
+        } catch (e: Exception) { }
     }
 }
