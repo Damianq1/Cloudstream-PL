@@ -8,7 +8,10 @@ import android.widget.LinearLayout
 import android.widget.Toast
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import okhttp3.Cookie
+import okhttp3.CookieJar
 import okhttp3.FormBody
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -47,44 +50,57 @@ class AiRouterPlugin : Plugin() {
             val pass = etPass.text.toString().trim()
             Thread {
                 try {
+                    val cookieJar = object : CookieJar {
+                        private val store = mutableMapOf<String, MutableList<Cookie>>()
+                        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+                            val key = url.host
+                            store.getOrPut(key) { mutableListOf() }.removeAll { old -> cookies.any { it.name == old.name } }
+                            store[key]?.addAll(cookies)
+                        }
+                        override fun loadForRequest(url: HttpUrl): List<Cookie> = store[url.host] ?: emptyList()
+                        fun header(host: String): String = (store[host] ?: emptyList()).joinToString("; ") { "${it.name}=${it.value}" }
+                    }
                     val client = OkHttpClient.Builder()
+                        .cookieJar(cookieJar)
                         .connectTimeout(15, TimeUnit.SECONDS)
                         .readTimeout(30, TimeUnit.SECONDS)
+                        .followRedirects(true)
                         .build()
-                    val pageReq = Request.Builder().url(base + "login")
+
+                    val loginUrl = base.trimEnd('/') + "/login"
+                    val host = okhttp3.HttpUrl.parse(loginUrl)?.host ?: ""
+                    val pageReq = Request.Builder().url(loginUrl)
                         .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
                         .build()
                     val pageResp = client.newCall(pageReq).execute()
                     val pageHtml = pageResp.body?.string() ?: ""
+                    pageResp.close()
                     val csrf = Jsoup.parse(pageHtml).selectFirst("input[name=_csrf_token]")?.attr("value") ?: ""
-                    val preCookies = pageResp.headers("Set-Cookie").joinToString("; ") { it.substringBefore(";") }
-
                     val form = FormBody.Builder()
                         .add("_username", user)
                         .add("_password", pass)
                         .add("_csrf_token", csrf)
                         .build()
-                    val loginReq = Request.Builder().url(base + "login")
+                    val loginReq = Request.Builder().url(loginUrl)
                         .post(form)
                         .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
-                        .header("Referer", base + "login")
-                        .header("Content-Type", "application/x-www-form-urlencoded")
-                        .header("Cookie", preCookies)
+                        .header("Referer", loginUrl)
+                        .header("Origin", base.trimEnd('/'))
                         .build()
                     val loginResp = client.newCall(loginReq).execute()
-                    val setCookies = loginResp.headers("Set-Cookie").joinToString("; ") { it.substringBefore(";") }
-                    val allCookies = if (preCookies.isNotBlank() && setCookies.isNotBlank()) "$preCookies; $setCookies" else preCookies.ifBlank { setCookies }
                     val finalUrl = loginResp.request.url.toString()
+                    val loggedIn = !finalUrl.endsWith("/login")
                     loginResp.close()
 
-                    if (allCookies.isNotBlank()) {
+                    val allCookies = cookieJar.header(host)
+                    if (allCookies.isNotBlank() && loggedIn) {
                         prefs.edit().putString("cookie", allCookies).putString("user", user).putString("pass", pass).apply()
                         etCookie.post {
                             etCookie.setText(allCookies)
                             Toast.makeText(context, "Zalogowano (URL: $finalUrl)", Toast.LENGTH_LONG).show()
                         }
                     } else {
-                        etCookie.post { Toast.makeText(context, "Brak cookies – sprawdź login/hasło", Toast.LENGTH_LONG).show() }
+                        etCookie.post { Toast.makeText(context, "Nie zalogowano (URL: $finalUrl, cookies: ${allCookies.length} znaków)", Toast.LENGTH_LONG).show() }
                     }
                 } catch (e: Exception) {
                     etCookie.post { Toast.makeText(context, "Błąd logowania: ${e.message}", Toast.LENGTH_LONG).show() }
