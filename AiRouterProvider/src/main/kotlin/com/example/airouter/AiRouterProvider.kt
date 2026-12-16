@@ -5,6 +5,7 @@ import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -279,16 +280,14 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         val type = when {
             url.contains(".m3u8", true) -> ExtractorLinkType.M3U8
             url.contains(".mpd", true) -> ExtractorLinkType.DASH
-            url.contains(".mp4", true) -> ExtractorLinkType.MP4
             else -> ExtractorLinkType.VIDEO
         }
         val nameLabel = when (type) {
             ExtractorLinkType.M3U8 -> "AI HLS ${idx + 1}"
             ExtractorLinkType.DASH -> "AI DASH ${idx + 1}"
-            ExtractorLinkType.MP4 -> "AI MP4 ${idx + 1}"
             else -> "AI Stream ${idx + 1}"
         }
-        return newExtractorLink(
+        return com.lagradost.cloudstream3.utils.newExtractorLink(
             source = "AiRouter",
             name = nameLabel,
             url = url,
