@@ -27,12 +27,12 @@ jobs:
           find . -name "*.cs3" -not -path "./builds/*" -exec cp {} builds/ \;
           cp AiRouterProvider/repo.json builds/repo.json
           ls -la builds/
-          python3 -c "import os,json; files=sorted(f for f in os.listdir('builds') if f.endswith('.cs3')); plugins=[{'name':f.replace('.cs3',''),'url':f'https://raws.githubusercontent.com/Damianq1/Cloudstream-PL/builds/{f}'} for f in files]; open('builds/plugins.json','w').write(json.dumps(plugins,indent=2)); print('plugins.json:',json.dumps(plugins,indent=2))"
+          python3 -c "import os,json; files=sorted(f for f in os.listdir('builds') if f.endswith('.cs3')); plugins=[{'name':f.replace('.cs3',''),'url':f'https://raws.githubusercontent.com/Damianq1/Cloudstream-PL/builds/{f}','version':1,'description':'AiRouter Provider','authors':['Damianq1'],'tvTypes':['Movie','TvSeries'],'language':'pl','status':1} for f in files]; open('builds/plugins.json','w' ).write(json.dumps(plugins,indent=2)); print('plugins.json:',json.dumps(plugins,indent=2))"
 
       - name: Deploy to builds branch
         uses: peaceiris/actions-gh-pages@v4
         with:
-          github_token: \${{ secrets.PAT_TOKEN }}
+          github_token: $${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./builds
           publish_branch: builds
           keep_files: false
