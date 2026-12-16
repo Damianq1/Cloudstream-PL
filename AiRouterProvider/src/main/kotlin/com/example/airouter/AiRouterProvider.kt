@@ -1,15 +1,16 @@
 package com.example.airouter
 
 import android.content.SharedPreferences
-import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.io.BufferedReader
+import java.net.CookieHandler
+import java.net.CookieManager
+import java.net.CookiePolicy
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -19,22 +20,29 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
     override val hasMainPage: Boolean = false
     override val supportedTypes: Set<TvType> = setOf(TvType.Movie, TvType.TvSeries)
 
-    private val systemPrompt = "You are a headless DOM extraction engine. Output ONLY valid JSON matching the requested schema. Never include conversational text, markdown blocks, explanations, or policy disclaimers. If data is missing, return empty arrays. Look for video URLs inside iframe src, meta og:video, script type=application/ld+json, inline scripts (eval/atob), data-* attributes, onclick handlers, HTML comments, CSS url(...) and noscript fallback."
+    init {
+        // Globalny CookieManager – żeby VODSESSID był zapisywany między żądaniami
+        if (CookieHandler.getDefault() == null) {
+            CookieHandler.setDefault(CookieManager(null, CookiePolicy.ACCEPT_ALL))
+        }
+    }
 
-    private val streamRegex = Regex(
-        """https?://[^\s"'<>]+\.(?:m3u8|mp4|mpd|ts)(?:\?[^\s"'<>]*)?""",
-        RegexOption.IGNORE_CASE
-    )
+    private val systemPrompt = "You are a headless DOM extraction engine. Output ONLY valid JSON matching the requested schema. Never include conversational text, markdown blocks, explanations, or policy disclaimers. If data is missing, return empty arrays. Look for video URLs inside iframe src, meta refresh, meta og:video, script type=application/ld+json, inline scripts (eval/atob), SOURCES arrays, data-* attributes, onclick handlers, HTML comments, CSS url(...) and noscript fallback."
 
-    private fun httpGet(url: String, referer: String? = null): String {
+    private fun httpGet(url: String, referer: String? = null, extraHeaders: Map<String, String> = emptyMap()): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "GET"
         conn.connectTimeout = 15000
         conn.readTimeout = 20000
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36")
-        if (referer != null) conn.setRequestProperty("Referer", referer)
         conn.instanceFollowRedirects = true
-        return conn.inputStream.bufferedReader().use(BufferedReader::readText)
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        conn.setRequestProperty("Accept-Language", "pl-PL,pl;q=0.9,en;q=0.8")
+        if (referer != null) conn.setRequestProperty("Referer", referer)
+        extraHeaders.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        val text = conn.inputStream.bufferedReader().use(BufferedReader::readText)
+        println("AiRouter httpGet $url -> ${conn.responseCode}, len=${text.length}")
+        return text
     }
 
     private fun httpPostJson(url: String, apiKey: String, body: String): Pair<Int, String> {
@@ -100,56 +108,100 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         catch (e: Exception) { throw ErrorLoadingException("AI zwrocilo nie-JSON: ${content.take(200)}") }
     }
 
-    // ─── dekodowanie obfuskowanego JS (eval + base64) ───
-    private fun decodeObfuscatedJs(input: String): String {
-        var out = input
-        // atob("base64") → dekoduj
-        val atobRegex = Regex("""atob\s*\(\s*["']([A-Za-z0-9+/=]+)["']\s*\)""")
-        out = atobRegex.replace(out) { m ->
-            try { String(Base64.decode(m.groupValues[1], Base64.DEFAULT)) } catch (e: Exception) { "" }
+    // ══════════════════════════════════════════════════════════════
+    // BAZA WZORCÓW – typowe ukrycia URL wideo
+    // ══════════════════════════════════════════════════════════════
+    private val streamDirectRegex = Regex(
+        """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mpd|ts)(?:\?[^\s"'<>\\]*)?""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun extractByPatterns(html: String): List<String> {
+        val out = LinkedHashSet<String>()
+        val patterns = listOf(
+            Regex("""url=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+property=['"]og:video[^'"]*['"][^>]+content=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
+            Regex("""<iframe[^>]+src=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
+            Regex("""(?:file|source|src)\s*[:=]\s*['"](https?://[^'"]+)['"]""", RegexOption.IGNORE_CASE),
+            Regex("""data-(?:src|video|player|file|stream|url)\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+        )
+        patterns.forEach { regex ->
+            regex.findAll(html).forEach { m ->
+                val v = m.groupValues[1]
+                if (v.startsWith("http")) out.add(v)
+                else if (v.startsWith("/")) out.add(mainUrl.trimEnd('/') + v)
+            }
         }
-        // base64 w cudzysłowach – tylko jeśli wygląda na URL
-        val b64Regex = Regex("""["']([A-Za-z0-9+/]{40,}={0,2})["']""")
-        out = b64Regex.replace(out) { m ->
-            try {
-                val dec = String(Base64.decode(m.groupValues[1], Base64.DEFAULT))
-                if (dec.startsWith("http") || dec.contains(".m3u8") || dec.contains(".mp4") || dec.contains(".ts")) dec else m.value
-            } catch (e: Exception) { m.value }
-        }
-        // proste eval(function(p,a,c,k,e,d){...}) – wyciągnij ciągi z {...}
-        val evalRegex = Regex("""eval\s*\(function\s*\(p,a,c,k,e,d\).*?\}\s*\(.*?\)\s*\)""")
-        evalRegex.find(out)?.let { match ->
-            val inside = match.value
-            val parts = Regex("""["']([^"']+)["']""").findAll(inside).map { it.groupValues[1] }.toList()
-            if (parts.isNotEmpty()) out += "\n" + parts.joinToString(" ")
-        }
-        // zamień unicode/escape
-        out = out.replace("\\/", "/").replace("\\u0026", "&").replace("\\u003d", "=").replace("\\u002F", "/")
-        return out
+        return out.toList()
     }
 
-    // ─── wyciągnij strumienie z HTML (m3u8/mp4/mpd/ts) ───
-    private fun findStreamsInText(text: String): List<String> {
-        val decoded = decodeObfuscatedJs(text)
-        return streamRegex.findAll(decoded).map { it.value }.distinct().toList()
+    // ══════════════════════════════════════════════════════════════
+    // MAXVOD: /movie -> /player (SOURCES) -> /api/player/url/{uuid} -> /player/play/{uuid} -> meta refresh
+    // ══════════════════════════════════════════════════════════════
+    private fun resolveMaxVod(movieUrl: String): List<String> {
+        val out = LinkedHashSet<String>()
+        try {
+            println("AiRouter maxvod: start $movieUrl")
+            val movieHtml = httpGet(movieUrl)
+            val iframeMatch = Regex("""<iframe[^>]+src=['"]([^'"]+)['"]""").find(movieHtml)
+            val playerPath = iframeMatch?.groupValues?.get(1)
+            if (playerPath.isNullOrBlank()) {
+                println("AiRouter maxvod: brak iframe w $movieUrl")
+                return emptyList()
+            }
+            val playerUrl = if (playerPath.startsWith("http")) playerPath else mainUrl.trimEnd('/') + playerPath
+            println("AiRouter maxvod: iframe -> $playerUrl")
+
+            val playerHtml = httpGet(playerUrl, referer = movieUrl)
+            val sourcesMatch = Regex("""SOURCES\s*=\s*(\[[^\]]+\])""").find(playerHtml)
+            if (sourcesMatch == null) {
+                println("AiRouter maxvod: brak SOURCES w $playerUrl")
+                return emptyList()
+            }
+            val sources = try { JSONArray(sourcesMatch.groupValues[1]) } catch (e: Exception) { return emptyList() }
+
+            val uuids = LinkedHashSet<String>()
+            for (i in 0 until sources.length()) {
+                val u = sources.getJSONObject(i).optString("uuid")
+                if (u.isNotBlank()) uuids.add(u)
+            }
+            println("AiRouter maxvod: uuids=$uuids")
+
+            uuids.forEach { uuid ->
+                try {
+                    val apiUrl = mainUrl.trimEnd('/') + "/api/player/url/$uuid"
+                    val apiResp = httpGet(apiUrl, referer = playerUrl, extraHeaders = mapOf(
+                        "Accept" to "application/json",
+                        "X-Requested-With" to "XMLHttpRequest"
+                    ))
+                    println("AiRouter maxvod: apiResp=$apiResp")
+                    val playPath = try { JSONObject(apiResp).optString("url") } catch (e: Exception) { "" }
+                    if (playPath.isNotBlank()) {
+                        val playUrl = if (playPath.startsWith("http")) playPath else mainUrl.trimEnd('/') + playPath
+                        val playHtml = httpGet(playUrl, referer = playerUrl)
+                        val mr = Regex("""url=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE).find(playHtml)
+                        if (mr != null) {
+                            val stream = mr.groupValues[1]
+                            if (stream.startsWith("http")) {
+                                out.add(stream)
+                                println("AiRouter maxvod: STREAM FOUND $stream")
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    println("AiRouter maxvod: blad dla uuid $uuid: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            println("AiRouter maxvod: blad: ${e.message}")
+        }
+        println("AiRouter maxvod: found=$out")
+        return out.toList()
     }
 
-    // ─── fallback: pobierz podstronę embed i poszukaj strumienia ───
-    private fun resolveEmbedToStreams(embedUrl: String, depth: Int = 0): List<String> {
-        if (depth > 2) return emptyList()
-        return try {
-            val html = httpGet(embedUrl, referer = mainUrl)
-            val direct = findStreamsInText(html)
-            if (direct.isNotEmpty()) return direct
-            // Szukaj kolejnych iframe w podstronie embed
-            val nested = Regex("""(?:src|data-src|file|url)\s*=\s*["']([^"']+)["']""")
-                .findAll(html).map { it.groupValues[1] }.toList()
-                .filter { it.startsWith("http") && (it.contains("embed") || it.contains(".php") || it.contains("player")) }
-                .take(3)
-            nested.flatMap { resolveEmbedToStreams(it, depth + 1) }
-        } catch (e: Exception) { emptyList() }
-    }
-
+    // ══════════════════════════════════════════════════════════════
+    // SEARCH
+    // ══════════════════════════════════════════════════════════════
     private data class AiSearchResponse(
         override var name: String,
         override var url: String,
@@ -191,7 +243,10 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse>? {
         if (mainUrl.isBlank())
             throw ErrorLoadingException("Nie ustawiono adresu strony w ustawieniach wtyczki.")
-        val url = if (query.startsWith("http")) query else "$mainUrl/?s=${query.replace(" ", "+")}"
+        if (query.startsWith("http")) {
+            return listOf(AiSearchResponse(query.substringAfterLast("/").replace("-", " "), query, TvType.Movie, null))
+        }
+        val url = "$mainUrl/?s=${query.replace(" ", "+")}"
         val html = httpGet(url)
         val clean = cleanHtmlForAi(html)
         val schema = "{\"results\":[{\"title\":\"\",\"url\":\"\",\"poster\":\"\",\"type\":\"movie|series\"}]}"
@@ -227,53 +282,40 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val html = httpGet(data)
-        val clean = cleanHtmlForAi(html)
-        val schema = "{\"embeds\":[\"\"]}"
-        val json = callAiRouter(clean, schema)
-        val embeds = json.optJSONArray("embeds") ?: return false
-        var found = false
-        val seen = mutableSetOf<String>()
-
-        for (i in 0 until embeds.length()) {
-            val embedUrl = embeds.getString(i).trim()
-            if (embedUrl.isBlank() || !seen.add(embedUrl)) continue
-
-            // 1) bezpośredni strumień
-            if (streamRegex.matches(embedUrl)) {
-                callback.invoke(buildLink(embedUrl, i))
-                found = true
-                continue
-            }
-            // 2) fallback: pobierz podstronę embed i poszukaj strumienia
-            val resolved = resolveEmbedToStreams(embedUrl)
-            if (resolved.isNotEmpty()) {
-                resolved.forEachIndexed { idx, s ->
-                    if (seen.add(s)) {
-                        callback.invoke(buildLink(s, i * 10 + idx))
-                        found = true
+        val found = LinkedHashSet<String>()
+        if (data.contains("maxvod.", true) || mainUrl.contains("maxvod.", true)) {
+            try { found.addAll(resolveMaxVod(data)) } catch (e: Exception) { println("AiRouter maxvod exception: ${e.message}") }
+        }
+        if (found.isEmpty()) {
+            try {
+                val html = httpGet(data)
+                val clean = cleanHtmlForAi(html)
+                val schema = "{\"embeds\":[\"\"],\"streams\":[\"\"]}"
+                val json = callAiRouter(clean, schema)
+                json.optJSONArray("embeds")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val u = arr.getString(i).trim()
+                        if (u.isNotBlank()) found.add(u)
                     }
                 }
-                continue
-            }
-            // 3) fallback: spróbuj jako iframe bezpośrednio (jeśli to player, da radę)
-            if (embedUrl.startsWith("http")) {
-                callback.invoke(buildLink(embedUrl, i))
-                found = true
-            }
-        }
-
-        // 4) ostatnia deska ratunku: przeszukaj główny HTML po strumieniach
-        if (!found) {
-            val direct = findStreamsInText(html)
-            direct.forEachIndexed { idx, s ->
-                if (seen.add(s)) {
-                    callback.invoke(buildLink(s, 100 + idx))
-                    found = true
+                json.optJSONArray("streams")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val u = arr.getString(i).trim()
+                        if (u.isNotBlank()) found.add(u)
+                    }
                 }
+                found.addAll(extractByPatterns(html))
+            } catch (e: Exception) { println("AiRouter loadLinks exception: ${e.message}") }
+        }
+        var added = false
+        found.forEachIndexed { idx, u ->
+            if (streamDirectRegex.matches(u) || u.startsWith("http")) {
+                callback.invoke(buildLink(u, idx))
+                added = true
             }
         }
-        return found
+        println("AiRouter loadLinks: added=$added, urls=$found")
+        return added
     }
 
     private suspend fun buildLink(url: String, idx: Int): ExtractorLink {
@@ -294,7 +336,7 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
             type = type
         ) {
             this.referer = mainUrl
-            this.headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36")
+            this.headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
         }
     }
 }
