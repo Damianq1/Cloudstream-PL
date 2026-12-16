@@ -21,7 +21,6 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
     override val supportedTypes: Set<TvType> = setOf(TvType.Movie, TvType.TvSeries)
 
     init {
-        // Globalny CookieManager – żeby VODSESSID był zapisywany między żądaniami
         if (CookieHandler.getDefault() == null) {
             CookieHandler.setDefault(CookieManager(null, CookiePolicy.ACCEPT_ALL))
         }
@@ -30,25 +29,32 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
     private val systemPrompt = "You are a headless DOM extraction engine. Output ONLY valid JSON matching the requested schema. Never include conversational text, markdown blocks, explanations, or policy disclaimers. If data is missing, return empty arrays. Look for video URLs inside iframe src, meta refresh, meta og:video, script type=application/ld+json, inline scripts (eval/atob), SOURCES arrays, data-* attributes, onclick handlers, HTML comments, CSS url(...) and noscript fallback."
 
     private fun httpGet(url: String, referer: String? = null, extraHeaders: Map<String, String> = emptyMap()): String {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.requestMethod = "GET"
-        conn.connectTimeout = 30000
-        conn.readTimeout = 60000
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
-        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-        conn.setRequestProperty("Accept-Language", "pl-PL,pl;q=0.9,en;q=0.8")
-        if (referer != null) conn.setRequestProperty("Referer", referer)
-        extraHeaders.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-        val text = conn.inputStream.bufferedReader().use(BufferedReader::readText)
-        println("AiRouter httpGet $url -> ${conn.responseCode}, len=${text.length}")
-        return text
+        var attempt = 0
+        while (true) {
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 30000
+                conn.readTimeout = 60000
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                conn.setRequestProperty("Accept-Language", "pl-PL,pl;q=0.9,en;q=0.8")
+                if (referer != null) conn.setRequestProperty("Referer", referer)
+                extraHeaders.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+                return conn.inputStream.bufferedReader().use(BufferedReader::readText)
+            } catch (e: Exception) {
+                attempt++
+                if (attempt >= 3) throw e
+                Thread.sleep(2000L * attempt)
+            }
+        }
     }
 
     private fun httpPostJson(url: String, apiKey: String, body: String): Pair<Int, String> {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
-        conn.connectTimeout = 15000
+        conn.connectTimeout = 30000
         conn.readTimeout = 60000
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
@@ -78,9 +84,14 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
     }
 
     private fun callAiRouter(userContent: String, schemaHint: String): JSONObject {
+        val pauseUntil = prefs.getLong("pause_until", 0)
+        if (System.currentTimeMillis() < pauseUntil) {
+            val left = ((pauseUntil - System.currentTimeMillis()) / 60000).toInt()
+            throw ErrorLoadingException("AI paused, left ${left} min")
+        }
         val endpoint = prefs.getString("endpoint", "").orEmpty()
         val apiKey = prefs.getString("apikey", "").orEmpty()
-        val model = prefs.getString("model", "gemini-2.5-flash").orEmpty()
+        val model = prefs.getString("model", "gemini-3.5-flash").orEmpty()
         if (endpoint.isBlank() || apiKey.isBlank())
             throw ErrorLoadingException("Brak konfiguracji: ustaw Endpoint i API Key w ustawieniach wtyczki.")
 
@@ -95,7 +106,25 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
             })
         }.toString()
 
-        val (code, text) = httpPostJson(endpoint, apiKey, body)
+        var code = 0
+        var text = ""
+        var attempts = 0
+        while (true) {
+            val (c, t) = httpPostJson(endpoint, apiKey, body)
+            code = c
+            text = t
+            if (code == 429 && attempts < 2) {
+                attempts++
+                Thread.sleep(60000)
+                continue
+            }
+            break
+        }
+        if (code == 429) {
+            val until = System.currentTimeMillis() + 3 * 60 * 60 * 1000L
+            prefs.edit().putLong("pause_until", until).apply()
+            throw ErrorLoadingException("BLAD AI [429]: limit wyczerpany, AI wstrzymane na 3h")
+        }
         if (code !in 200..299)
             throw ErrorLoadingException("BLAD AI [$code]: ${text.take(300)}")
 
@@ -108,13 +137,7 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         catch (e: Exception) { throw ErrorLoadingException("AI zwrocilo nie-JSON: ${content.take(200)}") }
     }
 
-    // ══════════════════════════════════════════════════════════════
-    // BAZA WZORCÓW – typowe ukrycia URL wideo
-    // ══════════════════════════════════════════════════════════════
-    private val streamDirectRegex = Regex(
-        """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mpd|ts)(?:\?[^\s"'<>\\]*)?""",
-        RegexOption.IGNORE_CASE
-    )
+    private val streamDirectRegex = Regex("""https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mpd|ts)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
 
     private fun extractByPatterns(html: String): List<String> {
         val out = LinkedHashSet<String>()
@@ -135,38 +158,22 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         return out.toList()
     }
 
-    // ══════════════════════════════════════════════════════════════
-    // MAXVOD: /movie -> /player (SOURCES) -> /api/player/url/{uuid} -> /player/play/{uuid} -> meta refresh
-    // ══════════════════════════════════════════════════════════════
     private fun resolveMaxVod(movieUrl: String): List<String> {
         val out = LinkedHashSet<String>()
         try {
-            println("AiRouter maxvod: start $movieUrl")
             val movieHtml = httpGet(movieUrl)
             val iframeMatch = Regex("""<iframe[^>]+src=['"]([^'"]+)['"]""").find(movieHtml)
             val playerPath = iframeMatch?.groupValues?.get(1)
-            if (playerPath.isNullOrBlank()) {
-                println("AiRouter maxvod: brak iframe w $movieUrl")
-                return emptyList()
-            }
+            if (playerPath.isNullOrBlank()) return emptyList()
             val playerUrl = if (playerPath.startsWith("http")) playerPath else mainUrl.trimEnd('/') + playerPath
-            println("AiRouter maxvod: iframe -> $playerUrl")
-
             val playerHtml = httpGet(playerUrl, referer = movieUrl)
-            val sourcesMatch = Regex("""SOURCES\s*=\s*(\[[^\]]+\])""").find(playerHtml)
-            if (sourcesMatch == null) {
-                println("AiRouter maxvod: brak SOURCES w $playerUrl")
-                return emptyList()
-            }
+            val sourcesMatch = Regex("""SOURCES\s*=\s*(\[[^\]]+\])""").find(playerHtml) ?: return emptyList()
             val sources = try { JSONArray(sourcesMatch.groupValues[1]) } catch (e: Exception) { return emptyList() }
-
             val uuids = LinkedHashSet<String>()
             for (i in 0 until sources.length()) {
                 val u = sources.getJSONObject(i).optString("uuid")
                 if (u.isNotBlank()) uuids.add(u)
             }
-            println("AiRouter maxvod: uuids=$uuids")
-
             uuids.forEach { uuid ->
                 try {
                     val apiUrl = mainUrl.trimEnd('/') + "/api/player/url/$uuid"
@@ -174,7 +181,6 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
                         "Accept" to "application/json",
                         "X-Requested-With" to "XMLHttpRequest"
                     ))
-                    println("AiRouter maxvod: apiResp=$apiResp")
                     val playPath = try { JSONObject(apiResp).optString("url") } catch (e: Exception) { "" }
                     if (playPath.isNotBlank()) {
                         val playUrl = if (playPath.startsWith("http")) playPath else mainUrl.trimEnd('/') + playPath
@@ -182,26 +188,15 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
                         val mr = Regex("""url=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE).find(playHtml)
                         if (mr != null) {
                             val stream = mr.groupValues[1]
-                            if (stream.startsWith("http")) {
-                                out.add(stream)
-                                println("AiRouter maxvod: STREAM FOUND $stream")
-                            }
+                            if (stream.startsWith("http")) out.add(stream)
                         }
                     }
-                } catch (e: Exception) {
-                    println("AiRouter maxvod: blad dla uuid $uuid: ${e.message}")
-                }
+                } catch (e: Exception) { }
             }
-        } catch (e: Exception) {
-            println("AiRouter maxvod: blad: ${e.message}")
-        }
-        println("AiRouter maxvod: found=$out")
+        } catch (e: Exception) { }
         return out.toList()
     }
 
-    // ══════════════════════════════════════════════════════════════
-    // SEARCH
-    // ══════════════════════════════════════════════════════════════
     private data class AiSearchResponse(
         override var name: String,
         override var url: String,
@@ -266,13 +261,13 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
 
     override suspend fun load(url: String): LoadResponse? {
         val html = httpGet(url)
-        val clean = cleanHtmlForAi(html)
-        val schema = "{\"title\":\"\",\"poster\":\"\",\"plot\":\"\",\"type\":\"movie|series\",\"episodes\":[{\"name\":\"\",\"season\":1,\"episode\":1,\"url\":\"\"}],\"embeds\":[\"\"]}"
-        val json = callAiRouter(clean, schema)
-        val title = json.optString("title", "Bez tytulu")
-        val poster = json.optString("poster")
-        val plot = json.optString("plot")
-        val type = if (json.optString("type") == "series") TvType.TvSeries else TvType.Movie
+        val doc = Jsoup.parse(html)
+        val title = doc.selectFirst("h1")?.text()?.trim()?.ifBlank { null } ?: doc.title().substringBefore("|").trim()
+        val poster = doc.selectFirst("img[src*=poster], img[src*=images]")?.attr("src")?.let {
+            if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it
+        }
+        val plot = doc.selectFirst("p, .description")?.text()?.trim()
+        val type = if (url.contains("/series/", true)) TvType.TvSeries else TvType.Movie
         return AiLoadResponse(title, url, type, poster, plot)
     }
 
@@ -283,29 +278,13 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val found = LinkedHashSet<String>()
-        if (data.contains("maxvod.", true) || mainUrl.contains("maxvod.", true)) {
-            try { found.addAll(resolveMaxVod(data)) } catch (e: Exception) { println("AiRouter maxvod exception: ${e.message}") }
+        val isMaxVod = data.contains("maxvod.", true) || mainUrl.contains("maxvod.", true)
+        if (isMaxVod) {
+            try { found.addAll(resolveMaxVod(data)) } catch (e: Exception) { }
         }
         if (found.isEmpty()) {
-            try {
-                val html = httpGet(data)
-                val clean = cleanHtmlForAi(html)
-                val schema = "{\"embeds\":[\"\"],\"streams\":[\"\"]}"
-                val json = callAiRouter(clean, schema)
-                json.optJSONArray("embeds")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val u = arr.getString(i).trim()
-                        if (u.isNotBlank()) found.add(u)
-                    }
-                }
-                json.optJSONArray("streams")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val u = arr.getString(i).trim()
-                        if (u.isNotBlank()) found.add(u)
-                    }
-                }
-                found.addAll(extractByPatterns(html))
-            } catch (e: Exception) { println("AiRouter loadLinks exception: ${e.message}") }
+            val html = httpGet(data)
+            found.addAll(extractByPatterns(html))
         }
         var added = false
         found.forEachIndexed { idx, u ->
@@ -314,7 +293,6 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
                 added = true
             }
         }
-        println("AiRouter loadLinks: added=$added, urls=$found")
         return added
     }
 
