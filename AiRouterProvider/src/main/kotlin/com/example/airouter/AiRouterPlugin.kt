@@ -11,7 +11,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
-import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -68,7 +68,7 @@ class AiRouterPlugin : Plugin() {
                         .build()
 
                     val loginUrl = base.trimEnd('/') + "/login"
-                    val host = okhttp3.HttpUrl.parse(loginUrl)?.host ?: ""
+                    val host = loginUrl.toHttpUrlOrNull()?.host ?: ""
                     val pageReq = Request.Builder().url(loginUrl)
                         .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
                         .build()
