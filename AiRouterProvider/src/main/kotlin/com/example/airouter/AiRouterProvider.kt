@@ -322,7 +322,7 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
         val type = when {
             url.contains(".m3u8", true) -> ExtractorLinkType.M3U8
             url.contains(".mpd", true) -> ExtractorLinkType.DASH
-            else -> ExtractorLinkType.VIDEO
+            else -> null
         }
         val nameLabel = when (type) {
             ExtractorLinkType.M3U8 -> "AI HLS ${idx + 1}"
