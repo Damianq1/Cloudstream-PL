@@ -1,12 +1,14 @@
-[
-  {
-    "name": "AiRouterProvider",
-    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/AiRouterProvider.cs3",
-    "version": 1,
-    "description": "Universal AI-powered router provider",
-    "authors": ["Damianq1"],
-    "tvTypes": ["Movie", "TvSeries"],
-    "language": "pl",
-    "status": 1
-  }
-]
+{
+  "plugins": [
+    {
+      "name": "AiRouterProvider",
+      "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/AiRouterProvider.cs3",
+      "version": 1,
+      "description": "Universal AI-powered router provider",
+      "authors": ["Damianq1"],
+      "tvTypes": ["Movie", "TvSeries"],
+      "language": "pl",
+      "status": 1
+    }
+  ]
+}
