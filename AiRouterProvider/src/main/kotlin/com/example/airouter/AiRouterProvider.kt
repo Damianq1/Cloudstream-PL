@@ -209,7 +209,7 @@ class AiRouterProvider(private val sites: List<String>, private val cookie: Stri
                     val playHtml = app.get(playUrl, referer = playerUrl, headers = if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap(), interceptor = interceptor).text
                     Regex("url=['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE).find(playHtml)?.let { mr ->
                         val stream = mr.groupValues[1]
-                        if (stream.startsWith("http")) {
+                        if (stream.startsWith("http") && (stream.contains(".mp4") || stream.contains(".m3u8") || stream.contains(":4545") || stream.contains("5.187"))) {
                             callback.invoke(newExtractorLink(name, name, stream, ExtractorLinkType.VIDEO) {
                                 this.referer = mainUrl
                             })

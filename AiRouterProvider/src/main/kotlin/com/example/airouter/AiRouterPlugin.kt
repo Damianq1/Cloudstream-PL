@@ -61,6 +61,10 @@ class AiRouterPlugin : Plugin() {
             }
             webView.settings.javaScriptEnabled = true
             webView.settings.domStorageEnabled = true
+            webView.isFocusable = true
+            webView.isFocusableInTouchMode = true
+            webView.requestFocus()
+            webView.settings.domStorageEnabled = true
             webView.loadUrl(loginUrl)
 
             AlertDialog.Builder(context)
@@ -76,7 +80,7 @@ class AiRouterPlugin : Plugin() {
                     webView.destroy()
                 })
                 .setNegativeButton("Anuluj", { _, _ -> webView.destroy() })
-                .show()
+                .create().apply { window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE) }.show()
         }
 
         dialog.setOnShowListener {
