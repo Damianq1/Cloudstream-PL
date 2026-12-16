@@ -1,11 +1,17 @@
 package com.example.airouter
 
+import android.util.Log
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import okhttp3.Interceptor
 import okhttp3.Response
 import org.jsoup.Jsoup
+import java.io.IOException
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 class AiRouterProvider(private val sites: List<String>) : MainAPI() {
     override var name = "AiRouter"
@@ -16,6 +22,7 @@ class AiRouterProvider(private val sites: List<String>) : MainAPI() {
 
     private val cfKiller by lazy { CloudflareKiller() }
     private val interceptor by lazy { CfInterceptor(cfKiller) }
+    private val deadSites = mutableSetOf<String>()
 
     class CfInterceptor(private val killer: CloudflareKiller) : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
@@ -28,6 +35,36 @@ class AiRouterProvider(private val sites: List<String>) : MainAPI() {
         }
     }
 
+    private fun hostOf(site: String): String = site.substringAfter("://").substringBefore("/").substringBefore(":")
+
+    private fun isSinkhole(host: String): Boolean = try {
+        val ip = InetAddress.getByName(host).hostAddress ?: ""
+        ip.startsWith("192.0.2.") || ip.startsWith("198.51.100.") || ip.startsWith("203.0.113.") || ip == "0.0.0.0"
+    } catch (e: Exception) { false }
+
+    private fun logSkip(site: String, reason: String) {
+        deadSites.add(site)
+        Log.w("AiRouter", "POMIJAM $site — $reason")
+    }
+
+    // bezpieczne wywołanie app.get z czytelnym logowaniem
+    private suspend fun safeGet(url: String, referer: String? = null, headers: Map<String, String> = emptyMap()): org.jsoup.nodes.Document? {
+        return try {
+            app.get(url, referer = referer, headers = headers, interceptor = interceptor).document
+        } catch (e: UnknownHostException) {
+            Log.w("AiRouter", "NXDOMAIN: $url"); null
+        } catch (e: SocketTimeoutException) {
+            Log.w("AiRouter", "TIMEOUT: $url"); null
+        } catch (e: SSLPeerUnverifiedException) {
+            Log.w("AiRouter", "SSL: $url — ${e.message}"); null
+        } catch (e: IOException) {
+            if (e.message != "Canceled") Log.w("AiRouter", "IO: $url — ${e.message}")
+            null
+        } catch (e: Exception) {
+            Log.w("AiRouter", "BŁĄD: $url — ${e.message}"); null
+        }
+    }
+
     override suspend fun search(query: String): List<SearchResponse>? {
         if (query.startsWith("http")) {
             return listOf(newMovieSearchResponse(query.substringAfterLast("/").replace("-", " "), query, TvType.Movie) {})
@@ -37,7 +74,11 @@ class AiRouterProvider(private val sites: List<String>) : MainAPI() {
         val out = mutableListOf<SearchResponse>()
         val seen = mutableSetOf<String>()
         for (site in sites) {
+            if (site in deadSites) continue
+            val host = hostOf(site)
+            if (isSinkhole(host)) { logSkip(site, "sinkhole"); continue }
             val base = if (site.startsWith("http")) site else "https://$site/"
+            var worked = false
             for (t in templates) {
                 try {
                     val doc = app.get("$base$t$q", interceptor = interceptor).document
@@ -54,16 +95,22 @@ class AiRouterProvider(private val sites: List<String>) : MainAPI() {
                             val poster = a.selectFirst("img")?.attr("src")?.let { if (it.startsWith("http")) it else base.trimEnd('/') + it }
                             out.add(newMovieSearchResponse(title, abs, type) { this.posterUrl = poster })
                         }
+                        worked = true
                         break
                     }
-                } catch (e: Exception) { }
+                } catch (e: UnknownHostException) { logSkip(site, "NXDOMAIN"); break }
+                catch (e: SocketTimeoutException) { Log.w("AiRouter", "TIMEOUT: $site"); break }
+                catch (e: SSLPeerUnverifiedException) { logSkip(site, "SSL ${e.message}"); break }
+                catch (e: IOException) { if (e.message != "Canceled") Log.w("AiRouter", "IO: $site — ${e.message}"); break }
+                catch (e: Exception) { Log.w("AiRouter", "BŁĄD: $site — ${e.message}"); break }
             }
+            if (!worked && site !in deadSites) Log.d("AiRouter", "brak wyników: $site")
         }
         return out.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val doc = app.get(url, interceptor = interceptor).document
+        val doc = safeGet(url) ?: return null
         val title = doc.selectFirst("h1")?.text()?.trim()?.ifBlank { null } ?: doc.title().substringBefore("|").trim()
         val poster = doc.selectFirst("img[src*=poster], img[src*=cover], img[src*=images]")?.attr("src")?.let {
             if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it
@@ -97,34 +144,32 @@ class AiRouterProvider(private val sites: List<String>) : MainAPI() {
     ): Boolean {
         var added = false
         if (data.contains("maxvod.", true) || mainUrl.contains("maxvod.", true)) {
-            try { added = resolveMaxVod(data, subtitleCallback, callback) } catch (e: Exception) { }
+            try { added = resolveMaxVod(data, subtitleCallback, callback) } catch (e: Exception) { Log.w("AiRouter", "maxvod: ${e.message}") }
         }
         if (added) return true
-        try {
-            val doc = app.get(data, interceptor = interceptor).document
-            doc.select("video source[src]").forEach { s ->
-                val file = s.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
-                val label = s.attr("label").ifBlank { null }
-                if (file.contains(".m3u8", true)) {
-                    M3u8Helper.generateM3u8(name, file, data).forEach(callback)
-                } else {
-                    callback.invoke(newExtractorLink(name, name, file, ExtractorLinkType.VIDEO) {
-                        this.referer = data
-                        this.quality = getQualityFromName(label)
-                    })
-                }
-                added = true
+        val doc = safeGet(data) ?: return false
+        doc.select("video source[src]").forEach { s ->
+            val file = s.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
+            val label = s.attr("label").ifBlank { null }
+            if (file.contains(".m3u8", true)) {
+                M3u8Helper.generateM3u8(name, file, data).forEach(callback)
+            } else {
+                callback.invoke(newExtractorLink(name, name, file, ExtractorLinkType.VIDEO) {
+                    this.referer = data
+                    this.quality = getQualityFromName(label)
+                })
             }
-            doc.select("video track[src], track[kind=subtitles][src], track[kind=captions][src]").forEach { t ->
-                val subUrl = t.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
-                val label = t.attr("label").ifBlank { t.attr("srclang").ifBlank { "Polski" } }
-                subtitleCallback.invoke(SubtitleFile(label, subUrl))
-            }
-            doc.select("iframe[src]").forEach { ifr ->
-                val src = ifr.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
-                try { loadExtractor(src, data, subtitleCallback, callback); added = true } catch (_: Exception) { }
-            }
-        } catch (e: Exception) { }
+            added = true
+        }
+        doc.select("video track[src], track[kind=subtitles][src], track[kind=captions][src]").forEach { t ->
+            val subUrl = t.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
+            val label = t.attr("label").ifBlank { t.attr("srclang").ifBlank { "Polski" } }
+            subtitleCallback.invoke(SubtitleFile(label, subUrl))
+        }
+        doc.select("iframe[src]").forEach { ifr ->
+            val src = ifr.attr("src").let { if (it.startsWith("http")) it else mainUrl.trimEnd('/') + it }
+            try { loadExtractor(src, data, subtitleCallback, callback); added = true } catch (_: Exception) { }
+        }
         return added
     }
 
@@ -134,46 +179,48 @@ class AiRouterProvider(private val sites: List<String>) : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         var found = false
-        try {
-            val movieDoc = app.get(movieUrl, interceptor = interceptor).document
-            val iframe = movieDoc.selectFirst("iframe[src]")?.attr("src") ?: return false
-            val playerUrl = if (iframe.startsWith("http")) iframe else mainUrl.trimEnd('/') + iframe
-            val playerHtml = app.get(playerUrl, referer = movieUrl, interceptor = interceptor).text
-            val sourcesMatch = Regex("SOURCES\\s*=\\s*(\\[[^\\]]+\\])").find(playerHtml) ?: return false
-            val sources = org.json.JSONArray(sourcesMatch.groupValues[1])
-            val uuids = LinkedHashSet<String>()
-            for (i in 0 until sources.length()) {
-                val u = sources.getJSONObject(i).optString("uuid")
-                if (u.isNotBlank()) uuids.add(u)
-            }
-            uuids.forEach { uuid ->
-                try {
-                    val apiResp = app.get(
-                        mainUrl.trimEnd('/') + "/api/player/url/$uuid",
-                        referer = playerUrl,
-                        headers = mapOf(
-                            "Accept" to "application/json",
-                            "X-Requested-With" to "XMLHttpRequest"
-                        ),
-                        interceptor = interceptor
-                    ).text
-                    val playPath = org.json.JSONObject(apiResp).optString("url")
-                    if (playPath.isNotBlank()) {
-                        val playUrl = if (playPath.startsWith("http")) playPath else mainUrl.trimEnd('/') + playPath
-                        val playHtml = app.get(playUrl, referer = playerUrl, interceptor = interceptor).text
-                        Regex("url=['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE).find(playHtml)?.let { mr ->
-                            val stream = mr.groupValues[1]
-                            if (stream.startsWith("http")) {
-                                callback.invoke(newExtractorLink(name, name, stream, ExtractorLinkType.VIDEO) {
-                                    this.referer = mainUrl
-                                })
-                                found = true
-                            }
+        val movieDoc = safeGet(movieUrl) ?: return false
+        val iframe = movieDoc.selectFirst("iframe[src]")?.attr("src") ?: run {
+            Log.w("AiRouter", "maxvod: brak iframe w $movieUrl"); return false
+        }
+        val playerUrl = if (iframe.startsWith("http")) iframe else mainUrl.trimEnd('/') + iframe
+        val playerHtml = try { app.get(playerUrl, referer = movieUrl, interceptor = interceptor).text }
+        catch (e: Exception) { Log.w("AiRouter", "maxvod player: ${e.message}"); return false }
+        val sourcesMatch = Regex("SOURCES\\s*=\\s*(\\[[^\\]]+\\])").find(playerHtml) ?: run {
+            Log.w("AiRouter", "maxvod: brak SOURCES w $playerUrl"); return false
+        }
+        val sources = org.json.JSONArray(sourcesMatch.groupValues[1])
+        val uuids = LinkedHashSet<String>()
+        for (i in 0 until sources.length()) {
+            val u = sources.getJSONObject(i).optString("uuid")
+            if (u.isNotBlank()) uuids.add(u)
+        }
+        Log.d("AiRouter", "maxvod: uuids=$uuids")
+        uuids.forEach { uuid ->
+            try {
+                val apiResp = app.get(
+                    mainUrl.trimEnd('/') + "/api/player/url/$uuid",
+                    referer = playerUrl,
+                    headers = mapOf("Accept" to "application/json", "X-Requested-With" to "XMLHttpRequest"),
+                    interceptor = interceptor
+                ).text
+                val playPath = org.json.JSONObject(apiResp).optString("url")
+                if (playPath.isNotBlank()) {
+                    val playUrl = if (playPath.startsWith("http")) playPath else mainUrl.trimEnd('/') + playPath
+                    val playHtml = app.get(playUrl, referer = playerUrl, interceptor = interceptor).text
+                    Regex("url=['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE).find(playHtml)?.let { mr ->
+                        val stream = mr.groupValues[1]
+                        if (stream.startsWith("http")) {
+                            callback.invoke(newExtractorLink(name, name, stream, ExtractorLinkType.VIDEO) {
+                                this.referer = mainUrl
+                            })
+                            found = true
+                            Log.d("AiRouter", "maxvod: STREAM=$stream")
                         }
                     }
-                } catch (e: Exception) { }
-            }
-        } catch (e: Exception) { }
+                }
+            } catch (e: Exception) { Log.w("AiRouter", "maxvod uuid $uuid: ${e.message}") }
+        }
         return found
     }
 }
