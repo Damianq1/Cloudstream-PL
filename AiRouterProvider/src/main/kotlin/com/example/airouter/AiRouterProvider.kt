@@ -336,7 +336,11 @@ class AiRouterProvider(private val prefs: SharedPreferences) : MainAPI() {
             type = type
         ) {
             this.referer = mainUrl
-            this.headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+            this.headers = mapOf(
+                "User-Agent" to "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+                "Referer" to mainUrl,
+                "Origin" to mainUrl.trimEnd('/')
+            )
         }
     }
 }
