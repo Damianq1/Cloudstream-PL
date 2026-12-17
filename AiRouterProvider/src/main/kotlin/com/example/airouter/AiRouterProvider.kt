@@ -355,46 +355,79 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             return false
         }
         val sources = org.json.JSONArray(sourcesMatch.groupValues[1])
-        val uuids = LinkedHashSet<String>()
-        for (i in 0 until sources.length()) {
-            val u = sources.getJSONObject(i).optString("uuid")
-            if (u.isNotBlank()) uuids.add(u)
-        }
-        Log.w("AiRouter", "maxvod uuids: ${uuids.size}")
+        val apiHeaders = h + mapOf("Accept" to "application/json", "X-Requested-With" to "XMLHttpRequest")
         var found = false
-        uuids.forEach { uuid ->
+
+        suspend fun emitStream(streamUrl: String, label: String): Boolean {
+            val s = streamUrl.trim()
+            if (!s.startsWith("http")) return false
+            if (s.contains(".m3u8", true)) {
+                M3u8Helper.generateM3u8(label, s, base.trimEnd('/') + "/").forEach(callback)
+                return true
+            }
+            if (s.contains(".mp4", true) || s.contains(":4545") || s.contains("5.187") || s.contains("/stream", true)) {
+                callback.invoke(newExtractorLink(name, label, s, ExtractorLinkType.VIDEO) {
+                    this.referer = base.trimEnd('/') + "/"
+                })
+                return true
+            }
+            return false
+        }
+
+        for (i in 0 until sources.length()) {
+            val obj = sources.getJSONObject(i)
+            val uuid = obj.optString("uuid")
+            if (uuid.isBlank()) continue
+            val variant = if (obj.optString("variant") == "original") "?original=1" else ""
+            val label = listOf(
+                obj.optString("label").ifBlank { name },
+                obj.optString("langLabel"),
+                obj.optString("quality")
+            ).filter { it.isNotBlank() }.joinToString(" • ")
+
             try {
-                val apiResp = app.get(
-                    "${base.trimEnd('/')}/api/player/url/$uuid",
+                // 1) Najpierw próbuj cast-url (często daje bezpośredni stream wideo)
+                val castResp = app.get(
+                    "${base.trimEnd('/')}/api/player/cast-url/$uuid$variant",
                     referer = playerUrl,
-                    headers = h + mapOf("Accept" to "application/json", "X-Requested-With" to "XMLHttpRequest"),
+                    headers = apiHeaders,
                     interceptor = interceptor
                 ).text
-                val playPath = org.json.JSONObject(apiResp).optString("url")
+                Log.w("AiRouter", "maxvod cast-url ($uuid): ${castResp.take(180)}")
+                val castUrl = try { org.json.JSONObject(castResp).optString("url") } catch (_: Exception) { "" }
+                if (castUrl.isNotBlank() && emitStream(absUrl(base, castUrl), label)) {
+                    found = true
+                    continue
+                }
+
+                // 2) Standardowy /api/player/url/{uuid} -> playHtml -> meta refresh / video src
+                val apiResp = app.get(
+                    "${base.trimEnd('/')}/api/player/url/$uuid$variant",
+                    referer = playerUrl,
+                    headers = apiHeaders,
+                    interceptor = interceptor
+                ).text
+                Log.w("AiRouter", "maxvod api-url ($uuid): ${apiResp.take(180)}")
+                val playPath = try { org.json.JSONObject(apiResp).optString("url") } catch (_: Exception) { "" }
                 if (playPath.isNotBlank()) {
                     val playUrl = absUrl(base, playPath)
+                    if (emitStream(playUrl, label)) {
+                        found = true
+                        continue
+                    }
                     val playHtml = app.get(playUrl, referer = playerUrl, headers = h, interceptor = interceptor).text
-                    Regex("<meta[^>]+http-equiv=['\"]refresh['\"][^>]+content=['\"][^'\"]*url=['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE)
-                        .find(playHtml)?.let { mr ->
-                            val stream = mr.groupValues[1].trim()
-                            Log.w("AiRouter", "maxvod stream: $stream")
-                            if (stream.startsWith("http") && (
-                                    stream.contains(".mp4", true) ||
-                                        stream.contains(".m3u8", true) ||
-                                        stream.contains(":4545") ||
-                                        stream.contains("5.187")
-                                )
-                            ) {
-                                if (stream.contains(".m3u8", true)) {
-                                    M3u8Helper.generateM3u8(name, stream, base.trimEnd('/') + "/").forEach(callback)
-                                } else {
-                                    callback.invoke(newExtractorLink(name, name, stream, ExtractorLinkType.VIDEO) {
-                                        this.referer = base.trimEnd('/') + "/"
-                                    })
-                                }
-                                found = true
-                            }
-                        }
+                    val refreshMatch = Regex(
+                        "<meta[^>]+http-equiv=['\"]refresh['\"][^>]+content=['\"][^'\"]*url=['\"]?([^'\"\\s>]+)",
+                        RegexOption.IGNORE_CASE
+                    ).find(playHtml)
+                    val stream = refreshMatch?.groupValues?.get(1)?.trim().orEmpty()
+                    if (stream.isNotBlank()) {
+                        Log.w("AiRouter", "maxvod refresh stream: $stream")
+                        if (emitStream(stream, label)) found = true
+                    } else {
+                        loadExtractor(playUrl, playerUrl, subtitleCallback, callback)
+                        found = true
+                    }
                 }
             } catch (e: Exception) {
                 Log.w("AiRouter", "uuid $uuid ${e.message}")
