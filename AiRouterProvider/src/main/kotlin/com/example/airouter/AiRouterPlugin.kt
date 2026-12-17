@@ -202,7 +202,7 @@ class AiRouterPlugin : Plugin() {
                     return !allowedSameSite && !isCfChallenge
                 }
 
-                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     val reqUrl = request?.url?.toString()?.lowercase().orEmpty()
                     if (reqUrl.isBlank()) return null
                     val reqHost = reqUrl.substringAfter("://").substringBefore("/").substringBefore(":").removePrefix("www.")

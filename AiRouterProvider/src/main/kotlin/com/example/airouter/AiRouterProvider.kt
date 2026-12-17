@@ -242,9 +242,14 @@ class AiRouterProvider(
                 null
             } catch (e: Exception) {
                 when (e) {
-                    is UnknownHostException, is SocketTimeoutException, is IOException, is SSLPeerUnverifiedException ->
-                        Log.w("AiRouter", "getDoc net err ($url): ${e.message}"); AiRouterLog.e("getDoc", "net err $url: ${e.message}")
-                    else -> Log.w("AiRouter", "getDoc err ($url): ${e.message}"); AiRouterLog.e("getDoc", "err $url: ${e.message}")
+                    is UnknownHostException, is SocketTimeoutException, is IOException, is SSLPeerUnverifiedException -> {
+                        Log.w("AiRouter", "getDoc net err ($url): ${e.message}")
+                        AiRouterLog.e("getDoc", "net err $url: ${e.message}")
+                    }
+                    else -> {
+                        Log.w("AiRouter", "getDoc err ($url): ${e.message}")
+                        AiRouterLog.e("getDoc", "err $url: ${e.message}")
+                    }
                 }
                 null
             }
