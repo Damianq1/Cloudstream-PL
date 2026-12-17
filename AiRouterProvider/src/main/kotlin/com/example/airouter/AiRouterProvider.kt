@@ -91,7 +91,8 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             "category/", "kategoria/", "kategorie/", "genre/", "gatunek/", "tag/",
             "/cat/", "sort:", "quality:", "request-film", "login", "register",
             "regulamin", "kontakt", "polityka", "page/", "strona/", "rok/", "year/",
-            "quality=", "sort="
+            "quality=", "sort=", "feed/", "comments/", "dodaj-wideo", "index/",
+            "movie/add", "wp-content/", "wp-json/"
         )
         if (badSegments.any { path.contains(it) }) return true
         val exactBad = setOf("movies", "movie", "filmy", "film", "series", "seriale", "serial", "4k", "hd")
@@ -235,8 +236,12 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                 async {
                     if (isSiteDead(cfg)) return@async null
                     val doc = getDoc(cfg.base + "/", timeoutMs = 10_000L) ?: return@async null
-                    val links = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]")
-                    val parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
+                    var links = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]")
+                    var parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
+                    if (parsed.isEmpty()) {
+                        links = doc.select("article a[href], .post a[href], .item a[href], .movie-card a[href], .video-item a[href]")
+                        parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
+                    }
                         .sortedByDescending { !it.posterUrl.isNullOrBlank() }
                         .take(24)
                     if (parsed.isNotEmpty()) HomePageList(cfg.host, parsed) else null
