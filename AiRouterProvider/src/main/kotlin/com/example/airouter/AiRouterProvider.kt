@@ -473,12 +473,36 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             Regex("""(?:location\.href|window\.open)\s*\(?\s*['"](https?://[^'"]+)['"]""")
                 .findAll(wHtml)
                 .forEach { targets.add(it.groupValues[1]) }
+            Regex("""var\s+url\s*=\s*['"](https?://[^'"]+)['"]""")
+                .findAll(wHtml)
+                .forEach { targets.add(it.groupValues[1].replace("#WIDTH", "1280").replace("#HEIGHT", "720")) }
             for (t in targets) {
                 Log.w("AiRouter", "ekino target: $t")
                 try {
-                    loadExtractor(t, watchUrl, subtitleCallback, callback)
-                    found = true
-                } catch (_: Exception) { }
+                    if (t.contains("ekino.link", true)) {
+                        val r = app.get(t, referer = watchUrl, interceptor = interceptor)
+                        val finalUrl = r.url
+                        Log.w("AiRouter", "ekino resolved: $finalUrl")
+                        if (finalUrl.contains(".m3u8", true)) {
+                            M3u8Helper.generateM3u8("[ekino.ws]", finalUrl, watchUrl).forEach(callback)
+                            found = true
+                        } else if (finalUrl.contains(".mp4", true)) {
+                            callback.invoke(newExtractorLink(name, "[ekino.ws]", finalUrl, ExtractorLinkType.VIDEO) { this.referer = watchUrl })
+                            found = true
+                        } else {
+                            val rDoc = r.document
+                            val innerIframe = rDoc.selectFirst("iframe[src]")?.attr("src")?.trim().orEmpty()
+                            val targetForExtractor = if (innerIframe.startsWith("http")) innerIframe else finalUrl
+                            loadExtractor(targetForExtractor, watchUrl, subtitleCallback, callback)
+                            found = true
+                        }
+                    } else {
+                        loadExtractor(t, watchUrl, subtitleCallback, callback)
+                        found = true
+                    }
+                } catch (e: Exception) {
+                    Log.w("AiRouter", "ekino target err: ${e.message}")
+                }
             }
         }
         return found
