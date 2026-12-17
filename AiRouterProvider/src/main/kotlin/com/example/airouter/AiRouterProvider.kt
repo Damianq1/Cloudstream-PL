@@ -90,7 +90,7 @@ class AiRouterProvider(
         val junkPhrases = listOf(
             "zgłoś naruszenie", "zglos naruszenie", "naruszenie", "prawa autorskie",
             "regulamin", "polityka prywatności", "polityka prywatnosci", "dmca",
-            "kontakt", "ciasteczka", "cookies", "poszukiwane", "nowości", "nowosci"
+            "kontakt", "ciasteczka", "cookies", "poszukiwane", "nowości", "nowosci", "przypomnij hasło", "przypomnij haslo", "abuse", "prywatnosc", "prywatnosci", "dodaj linki", "dodaj film", "dodaj serial", "dodaj odcinek", "zostań premium", "zostan premium", "odblokuj cloudflare", "odśwież ciasteczka", "odswiez ciasteczka", "brak dostępu", "brak dostepu", "kasyno", "casino", "escort", "bukmacher", "1xbet", "bet365", "stake.com", "bwin", "ladbrokes", "odpisz", "wyciągnąć z domu", "wyciagnac z domu", "is typing"
         )
         if (junkPhrases.any { rawLower.contains(it) || cleaned.contains(it) }) return true
         val junkExact = setOf(
@@ -256,6 +256,266 @@ class AiRouterProvider(
         }
     }
 
+        private data class BootstrapEntry(
+        val section: String,
+        val title: String,
+        val url: String,
+        val poster: String?
+    )
+
+                        private fun normalizeCleanUrl(rawUrl: String, baseUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank() || trimmed.startsWith("javascript:", true) || trimmed.startsWith("mailto:", true) || trimmed.startsWith("#")) {
+            return null
+        }
+        val resolved = when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("/") -> "${baseUrl.trimEnd('/')}$trimmed"
+            else -> "${baseUrl.trimEnd('/')}/$trimmed"
+        }
+        // Naprawia podwójne slashe w ścieżce (po "://")
+        val schemeIdx = resolved.indexOf("://")
+        if (schemeIdx >= 0) {
+            val prefix = resolved.substring(0, schemeIdx + 3)
+            val rest = resolved.substring(schemeIdx + 3)
+            val firstSlash = rest.indexOf('/')
+            if (firstSlash >= 0) {
+                val hostPart = rest.substring(0, firstSlash)
+                val pathPart = rest.substring(firstSlash).replace(Regex("""/{2,}"""), "/")
+                return "$prefix$hostPart$pathPart"
+            }
+        }
+        return resolved
+    }
+
+        private fun isForbidden403Hint(htmlLower: String): Boolean {
+        val tokens = listOf(
+            "403 forbidden", "error 403", "access denied", "odmowa dostępu",
+            "odmowa dostepu", "cloudflare", "cf-browser-verification",
+            "just a moment", "ddos-guard", "imunify360", "waf"
+        )
+        return tokens.any { htmlLower.contains(it) }
+    }
+
+    private fun isJunkMediaUrl(url: String): Boolean {
+        val low = url.lowercase()
+        val junkHostsOrTokens = listOf(
+            "/aserver/", "vidoomy", "doubleclick", "googlesyndication", "adsystem",
+            "clickadu", "propellerads", "exoclick", "juicyads", "mgid",
+            "twitter.com", "x.com", "instagram.com", "tiktok.com", "facebook.com",
+            "youtube.com", "youtu.be", "wp-json/oembed", "/wp-content/themes/"
+        )
+        return junkHostsOrTokens.any { low.contains(it) }
+    }
+
+    private fun cleanSeriesSeasonLabel(raw: String): String {
+        val cleaned = cleanRawTitle(raw)
+            .replace(Regex("""\s+\d+\s+odcink[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        return if (cleaned.length >= 2) cleaned else cleanRawTitle(raw)
+    }
+
+    private fun cleanCategoryLabel(raw: String): String {
+        val cleaned = cleanRawTitle(raw)
+            .replace(Regex("""\s+\d+$"""), "")
+            .trim()
+        return if (cleaned.length >= 2) cleaned else cleanRawTitle(raw)
+    }
+
+    private fun cleanRawTitle(raw: String): String {
+        return raw
+            .replace(Regex("""\[/?xf[^\]]*\]""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""<[^>]+>"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+                private suspend fun emitCleanPlayerLinks(
+        html: String,
+        pageUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Int {
+        val players = extractCleanPlayerUrls(html, pageUrl)
+        if (players.isEmpty()) return 0
+        var emitted = 0
+        for (pUrl in players) {
+            if (isJunkMediaUrl(pUrl)) continue
+            try {
+                val beforeCount = emitted
+                loadExtractor(pUrl, pageUrl, subtitleCallback) { link ->
+                    if (!isJunkMediaUrl(link.url)) {
+                        emitted++
+                        callback(link)
+                    }
+                }
+                if (emitted == beforeCount) {
+                    callback(
+                        newExtractorLink(
+                            source = extractHost(pUrl),
+                            name = "${extractHost(pUrl)} (embed)",
+                            url = pUrl,
+                            type = if (pUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = pageUrl
+                        }
+                    )
+                    emitted++
+                }
+            } catch (e: Exception) {
+                AiRouterLog.d("player", "skip ${extractHost(pUrl)}: ${e.message}")
+            }
+        }
+        return emitted
+    }
+
+    private fun extractCleanPlayerUrls(html: String, baseUrl: String): List<String> {
+        val out = LinkedHashSet<String>()
+        val iframeRegex = Regex("""<iframe[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        for (m in iframeRegex.findAll(html)) {
+            val rawSrc = m.groupValues.getOrNull(1) ?: continue
+            val norm = normalizeCleanUrl(rawSrc, baseUrl) ?: continue
+            if (!isJunkMediaUrl(norm)) {
+                out.add(norm)
+            }
+        }
+        val embedRegex = Regex("""(?:https?:)?//[^\s"'<>]+/(?:embed|player|e)/[^\s"'<>]*""", RegexOption.IGNORE_CASE)
+        for (m in embedRegex.findAll(html)) {
+            val norm = normalizeCleanUrl(m.value, baseUrl) ?: continue
+            if (!isJunkMediaUrl(norm)) {
+                out.add(norm)
+            }
+        }
+        return out.toList()
+    }
+
+    private fun bootstrapToSearchResponses(
+        entries: List<BootstrapEntry>,
+        cfg: SiteConfig
+    ): List<SearchResponse> {
+        if (entries.isEmpty()) return emptyList()
+        val seen = HashSet<String>()
+        val out = ArrayList<SearchResponse>(entries.size)
+        for (e in entries) {
+            val cleanTitle = cleanRawTitle(e.title)
+            if (cleanTitle.length < 2 || isJunkTitle(cleanTitle)) continue
+            val cleanUrl = normalizeCleanUrl(e.url, cfg.base) ?: continue
+            if (isJunkMediaUrl(cleanUrl)) continue
+            if (!seen.add(cleanUrl)) continue
+            val posterUrl = e.poster?.let { normalizeCleanUrl(it, cfg.base) }
+            val lowSec = e.section.lowercase()
+            val isSeries = lowSec.contains("serial") || lowSec.contains("sezon") || lowSec.contains("tv")
+            val item: SearchResponse = if (isSeries) {
+                newTvSeriesSearchResponse(cleanTitle, cleanUrl, TvType.TvSeries, false) {
+                    posterUrl = posterUrl
+                }
+            } else {
+                newMovieSearchResponse(cleanTitle, cleanUrl, TvType.Movie, false) {
+                    posterUrl = posterUrl
+                }
+            }
+            out.add(item)
+        }
+        AiRouterLog.d("bootstrap", "${cfg.host}: mapped ${out.size} items from bootstrapData")
+        return out
+    }
+
+    private fun bestTitleFromLink(rawTitle: String, url: String): String {
+        val t = rawTitle.trim()
+        val low = t.lowercase()
+        val looksLikeDuration = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""").matches(t)
+        val looksLikeCta = low in setOf(
+            "oglądaj teraz", "ogladaj teraz", "oglądaj", "ogladaj",
+            "zobacz", "zobacz więcej", "zobacz wiecej", "więcej", "wiecej",
+            "play", "watch", "watch now", "odtwórz", "odtworz"
+        )
+        if (t.isBlank() || looksLikeDuration || looksLikeCta || isJunkTitle(t)) {
+            val fromSlug = slugToTitle(url)
+                .replace(Regex("""-\d{4}(?:-[a-z0-9-]+)?$"""), "")
+                .trim()
+            if (fromSlug.length >= 2 && !isJunkTitle(fromSlug)) {
+                return fromSlug
+            }
+        }
+        return t
+    }
+
+    private fun extractBootstrapEntries(html: String, baseUrl: String): List<BootstrapEntry> {
+        val marker = "window.bootstrapData"
+        val startIdx = html.indexOf(marker)
+        if (startIdx < 0) return emptyList()
+        val braceStart = html.indexOf('{', startIdx)
+        if (braceStart < 0) return emptyList()
+
+        var depth = 0
+        var inString = false
+        var escape = false
+        var endIdx = -1
+        for (i in braceStart until html.length) {
+            val ch = html[i]
+            if (escape) {
+                escape = false
+                continue
+            }
+            if (ch == '\\' && inString) {
+                escape = true
+                continue
+            }
+            if (ch == '"') {
+                inString = !inString
+                continue
+            }
+            if (!inString) {
+                if (ch == '{') depth++
+                else if (ch == '}') {
+                    depth--
+                    if (depth == 0) {
+                        endIdx = i
+                        break
+                    }
+                }
+            }
+        }
+        if (endIdx <= braceStart) return emptyList()
+        val jsonStr = html.substring(braceStart, endIdx + 1)
+
+        return try {
+            val root = org.json.JSONObject(jsonStr)
+            val loaders = root.optJSONObject("loaders")
+            val channelPage = loaders?.optJSONObject("channelPage")
+            val channel = channelPage?.optJSONObject("channel")
+            val rows = channel?.optJSONObject("content")?.optJSONArray("data") ?: return emptyList()
+            val cleanBase = baseUrl.trimEnd('/')
+            val out = mutableListOf<BootstrapEntry>()
+
+            for (r in 0 until rows.length()) {
+                val row = rows.optJSONObject(r) ?: continue
+                val secName = row.optString("name").ifBlank { row.optString("title") }.ifBlank { "Polecane" }
+                val items = row.optJSONObject("content")?.optJSONArray("data") ?: continue
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val title = item.optString("name").ifBlank { item.optString("title") }.trim()
+                    if (title.isBlank() || isJunkTitle(title)) continue
+                    val id = item.optInt("id", -1)
+                    val slug = item.optString("slug").trim().trim('/')
+                    val itemUrl = when {
+                        id > 0 -> "$cleanBase/titles/$id"
+                        slug.isNotBlank() -> "$cleanBase/$slug"
+                        else -> continue
+                    }
+                    val poster = item.optString("poster").takeIf { it.isNotBlank() }
+                        ?: item.optString("backdrop").takeIf { it.isNotBlank() }
+                    out.add(BootstrapEntry(secName, title, itemUrl, poster))
+                }
+            }
+            out
+        } catch (e: Exception) {
+            AiRouterLog.e("bootstrap", "parse err: ${e.message}")
+            emptyList()
+        }
+    }
+
     private fun slugToTitle(url: String): String {
         val rawPart = url.substringAfterLast("/").substringBefore("?").substringBeforeLast(".html")
         if (rawPart.startsWith("epizod,", true)) {
@@ -387,6 +647,29 @@ class AiRouterProvider(
                         links = doc.select("main a[href], #content a[href], .content a[href], a[href]")
                         parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
                     }
+                    if (parsed.isEmpty() && doc.html().contains("window.bootstrapData")) {
+                        val boot = extractBootstrapEntries(doc.html(), cfg.base)
+                        val bootItems = bootstrapToSearchResponses(boot, cfg)
+                        if (bootItems.isNotEmpty()) {
+                            parsed = bootItems
+                        }
+                    }
+                    parsed = parsed.map { item ->
+                        val refined = bestTitleFromLink(cleanRawTitle(item.name), item.url)
+                        if (refined.isNotBlank() && refined != item.name && !isJunkTitle(refined)) {
+                            when (item) {
+                                is MovieSearchResponse -> newMovieSearchResponse(refined, item.url, TvType.Movie, false) {
+                                    posterUrl = item.posterUrl
+                                }
+                                is TvSeriesSearchResponse -> newTvSeriesSearchResponse(refined, item.url, TvType.TvSeries, false) {
+                                    posterUrl = item.posterUrl
+                                }
+                                else -> item
+                            }
+                        } else {
+                            item
+                        }
+                    }
                     val cleaned = parsed
                         .sortedByDescending { !it.posterUrl.isNullOrBlank() }
                         .take(24)
@@ -394,7 +677,12 @@ class AiRouterProvider(
                     if (cleaned.isNotEmpty()) {
                         cfg to cleaned
                     } else {
-                        val reason = detectBlockReason(doc.html().lowercase(), cfg.cookie.isNotBlank())
+                        val htmlLower = doc.html().lowercase()
+                        val reason = if (isForbidden403Hint(htmlLower) && cfg.cookie.isBlank()) {
+                            "Odblokuj Cloudflare (WebView w ustawieniach)"
+                        } else {
+                            detectBlockReason(htmlLower, cfg.cookie.isNotBlank())
+                        }
                         siteNotices[cfg.host] = reason
                         cfg to listOf(noticeItem(cfg, "${cfg.host}: $reason"))
                     }
@@ -659,6 +947,11 @@ class AiRouterProvider(
             RegexOption.IGNORE_CASE
         ).findAll(html).forEach { m ->
             candidateEmbeds.add(m.value)
+        }
+
+        if (!isJunkMediaUrl(targetPageUrl)) {
+            val cleanCount = emitCleanPlayerLinks(doc.html(), targetPageUrl, subtitleCallback, callback)
+            if (cleanCount > 0) added = true
         }
 
         for (embed in candidateEmbeds) {
