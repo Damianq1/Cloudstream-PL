@@ -361,6 +361,7 @@ class AiRouterProvider(
         val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
         val cfg = configFor(host)
         val base = cfg?.base ?: mainUrl.trimEnd('/')
+        val targetPageUrl = if (resolvedData.startsWith("http")) resolvedData else absUrl(base, resolvedData)
         val h1Text: String = doc.selectFirst("h1")?.text()?.trim().orEmpty()
         val rawHeadTitle: String = doc.selectFirst("title")?.text()?.trim().orEmpty()
         val cleanHeadTitle: String = rawHeadTitle.substringBefore("|").substringBefore("-").trim()
@@ -415,7 +416,17 @@ class AiRouterProvider(
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val host = data.substringAfter("://").substringBefore("/").substringBefore(":")
+        val resolvedData = if (data.contains("sharer.php", true) || data.contains("intent/tweet", true) || data.contains("t.me/share", true)) {
+            val rawU = Regex("""[?&]u=([^&]+)""").find(data)?.groupValues?.get(1).orEmpty()
+            val decoded = try { java.net.URLDecoder.decode(rawU, "UTF-8") } catch (_: Exception) { rawU }
+            if (decoded.startsWith("http")) decoded else return false
+        } else {
+            data
+        }
+        val host = resolvedData.substringAfter("://").substringBefore("/").substringBefore(":")
+        if (host.contains("facebook.com", true) || host.contains("twitter.com", true) || host.contains("x.com", true) || host.contains("instagram.com", true) || host.contains("tiktok.com", true)) {
+            return false
+        }
         val cfg = configFor(host)
         val base = cfg?.base ?: mainUrl.trimEnd('/')
         Log.w("AiRouter", "loadLinks start: $data (cookie=${cfg?.cookie?.isNotBlank() == true})")
