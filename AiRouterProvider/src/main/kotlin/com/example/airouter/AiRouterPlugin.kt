@@ -136,14 +136,45 @@ class AiRouterPlugin : Plugin() {
             val pos = spinner.selectedItemPosition
             if (pos !in configs.indices) return@setOnClickListener
             val cfg = configs[pos]
+            val currentUser = etUser.text.toString().trim()
+            val currentPass = etPass.text.toString().trim()
             val loginUrl = cfg.base + "/login"
-            val webView = WebView(context)
+
+            val webView = WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                isFocusable = true
+                isFocusableInTouchMode = true
+                requestFocus()
+            }
             val cookieManager = CookieManager.getInstance()
             cookieManager.setAcceptCookie(true)
             cookieManager.setAcceptThirdPartyCookies(webView, true)
+
             webView.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    if (url != null && !url.contains("/login", true)) {
+                    if (url == null) return
+                    if (url.contains("/login", true) && (currentUser.isNotBlank() || currentPass.isNotBlank())) {
+                        val jsUser = JSONObject.quote(currentUser)
+                        val jsPass = JSONObject.quote(currentPass)
+                        val js = """
+                            (function() {
+                                function setVal(el, val) {
+                                    if (!el || !val) return;
+                                    el.focus();
+                                    el.value = val;
+                                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                                }
+                                var u = document.querySelector('input[type="email"], input[name*="email"], input[name*="user"], input[name*="login"], input[type="text"]');
+                                var p = document.querySelector('input[type="password"]');
+                                setVal(u, $jsUser);
+                                setVal(p, $jsPass);
+                            })();
+                        """.trimIndent()
+                        view?.evaluateJavascript(js, null)
+                    } else if (!url.contains("/login", true)) {
+                        cookieManager.flush()
                         val cookies = cookieManager.getCookie(url) ?: cookieManager.getCookie(cfg.base) ?: ""
                         if (cookies.isNotBlank()) {
                             configs[pos] = cfg.copy(cookie = cookies)
@@ -153,17 +184,13 @@ class AiRouterPlugin : Plugin() {
                     }
                 }
             }
-            webView.settings.javaScriptEnabled = true
-            webView.settings.domStorageEnabled = true
-            webView.isFocusable = true
-            webView.isFocusableInTouchMode = true
-            webView.requestFocus()
             webView.loadUrl(loginUrl)
 
-            AlertDialog.Builder(context)
+            val webDialog = AlertDialog.Builder(context)
                 .setTitle("Zaloguj się na ${cfg.site}")
                 .setView(webView)
                 .setPositiveButton("Gotowe") { _, _ ->
+                    cookieManager.flush()
                     val cookies = cookieManager.getCookie(cfg.base) ?: ""
                     if (cookies.isNotBlank()) {
                         configs[pos] = cfg.copy(cookie = cookies)
@@ -173,9 +200,14 @@ class AiRouterPlugin : Plugin() {
                     webView.destroy()
                 }
                 .setNegativeButton("Anuluj") { _, _ -> webView.destroy() }
-                .create().apply {
-                    window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-                }.show()
+                .create()
+
+            webDialog.show()
+            webDialog.window?.clearFlags(
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            )
+            webDialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         }
 
         val dialog = AlertDialog.Builder(context)
