@@ -233,7 +233,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         if (configs.isEmpty()) return newHomePageResponse(emptyList())
         val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
 
-        val lists: List<HomePageList> = coroutineScope {
+        val perSite: List<Pair<SiteConfig, List<SearchResponse>>> = coroutineScope {
             ordered.map { cfg ->
                 async {
                     if (isSiteDead(cfg)) return@async null
@@ -244,12 +244,42 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                         links = doc.select("article a[href], .post a[href], .item a[href], .movie-card a[href], .video-item a[href]")
                         parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
                     }
-                    parsed = parsed
+                    val cleaned = parsed
                         .sortedByDescending { !it.posterUrl.isNullOrBlank() }
                         .take(24)
-                    if (parsed.isNotEmpty()) HomePageList(cfg.host, parsed) else null
+                    if (cleaned.isNotEmpty()) cfg to cleaned else null
                 }
             }.awaitAll().filterNotNull()
+        }
+
+        val grouped = LinkedHashMap<String, MutableList<SearchResponse>>()
+        fun addGroup(cat: String, item: SearchResponse) {
+            val bucket = grouped.getOrPut(cat) { mutableListOf() }
+            if (bucket.size < 36 && bucket.none { it.url == item.url }) {
+                bucket.add(item)
+            }
+        }
+
+        for ((cfg, items) in perSite) {
+            for (item in items) {
+                val hay = "${item.url} ${item.name}".lowercase()
+                when {
+                    cfg.host.contains("bajecz", true) || hay.contains("bajk") || hay.contains("animac") || hay.contains("dla dzieci") ->
+                        addGroup("Bajki i animacje", item)
+                    hay.contains("serial") || hay.contains("epizod") || hay.contains("sezon") || hay.contains("odcinek") ->
+                        addGroup("Seriale", item)
+                    hay.contains("film") || hay.contains("movie") || hay.contains("/vid/") ->
+                        addGroup("Filmy", item)
+                    else ->
+                        addGroup("Nowości", item)
+                }
+            }
+        }
+
+        val lists: List<HomePageList> = if (grouped.isNotEmpty()) {
+            grouped.mapNotNull { (cat, items) -> if (items.isNotEmpty()) HomePageList(cat, items) else null }
+        } else {
+            perSite.map { (cfg, items) -> HomePageList(cfg.host, items) }
         }
 
         return newHomePageResponse(lists)
@@ -315,7 +345,16 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             val raw = img.attr("data-src").ifBlank { img.attr("src") }
             if (raw.isNotBlank() && !raw.startsWith("data:")) absUrl(base, raw) else null
         }
-        val plot = doc.selectFirst(".description, .plot, [itemprop=description], p")?.text()?.trim()
+        val badPlotMarkers = listOf("login/e-mail", "hasło", "zaloguj", "zarejestruj", "odzyskaj hasło", "nie pamiętasz hasła")
+        val plot = doc.select(".description, .plot, [itemprop=description], meta[name=description], p")
+            .mapNotNull { el ->
+                val txt = (if (el.tagName().equals("meta", true)) el.attr("content") else el.text())
+                    .replace(Regex("\s+"), " ")
+                    .trim()
+                val low = txt.lowercase()
+                if (txt.length < 15 || badPlotMarkers.any { low.contains(it) }) null else txt
+            }
+            .firstOrNull()
         val eps = doc.select("a[href*=odcinek], a[href*=episode], a[href*=sezon]").mapIndexedNotNull { i, el ->
             val u = el.attr("href").trim()
             val txt = el.text().trim()
@@ -471,11 +510,20 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                 .map { it.groupValues[1] }
                 .distinct()
                 .forEach { fileUrl ->
+                    if (fileUrl.contains("video_dummy", true)) return@forEach
                     if (seenLinks.add(fileUrl)) {
                         if (fileUrl.contains(".m3u8", true)) {
                             M3u8Helper.generateM3u8("[$host]", fileUrl, data).forEach(callback)
                         } else {
-                            callback.invoke(newExtractorLink(name, "[$host]", fileUrl, ExtractorLinkType.VIDEO) { this.referer = data })
+                            callback.invoke(
+                                newExtractorLink(name, "[$host]", fileUrl, ExtractorLinkType.VIDEO) {
+                                    this.referer = "https://vider.info/"
+                                    this.headers = mapOf(
+                                        "Referer" to "https://vider.info/",
+                                        "User-Agent" to "Mozilla/5.0 (Linux; Android 13)"
+                                    )
+                                }
+                            )
                         }
                         added = true
                     }
