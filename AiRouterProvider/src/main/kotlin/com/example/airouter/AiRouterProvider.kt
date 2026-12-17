@@ -229,7 +229,7 @@ class AiRouterProvider(
                     val tryHeaders = headers.toMutableMap().apply { put("User-Agent", ua) }
                     val res = app.get(url, referer = referer, headers = tryHeaders, interceptor = interceptor)
                     if (isBlockedRedirectUrl(res.url)) {
-                        Log.w("AiRouter", "getDoc blocked redirect ($url -> ${res.url})")
+                        Log.w("AiRouter", "getDoc blocked redirect ($url -> ${res.url})"); AiRouterLog.w("getDoc", "blocked redirect $url -> ${res.url}")
                         continue
                     }
                     val doc = res.document
@@ -243,8 +243,8 @@ class AiRouterProvider(
             } catch (e: Exception) {
                 when (e) {
                     is UnknownHostException, is SocketTimeoutException, is IOException, is SSLPeerUnverifiedException ->
-                        Log.w("AiRouter", "getDoc net err ($url): ${e.message}")
-                    else -> Log.w("AiRouter", "getDoc err ($url): ${e.message}")
+                        Log.w("AiRouter", "getDoc net err ($url): ${e.message}"); AiRouterLog.e("getDoc", "net err $url: ${e.message}")
+                    else -> Log.w("AiRouter", "getDoc err ($url): ${e.message}"); AiRouterLog.e("getDoc", "err $url: ${e.message}")
                 }
                 null
             }

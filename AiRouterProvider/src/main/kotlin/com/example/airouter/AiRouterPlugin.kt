@@ -180,7 +180,29 @@ class AiRouterPlugin : Plugin() {
             val blockedWebTokens = listOf("popunder", "clickadu", "propeller", "exoclick", "juicyads", "mgid", "sharer.php")
             val emptyResp = WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
             webView.webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val u = request?.url?.toString()?.trim().orEmpty()
+                    val low = u.lowercase()
+                    if (low.isBlank()) return true
+                    if (!low.startsWith("http://") && !low.startsWith("https://")) {
+                        return true
+                    }
+                    val targetHost = cfg.site.substringAfter("://").substringBefore("/").lowercase().removePrefix("www.")
+                    val reqHost = low.substringAfter("://").substringBefore("/").substringBefore(":").removePrefix("www.")
+                    val badRedirectHosts = listOf(
+                        "aliexpress.com", "1xbet", "bet365", "stake.com", "bwin", "ladbrokes",
+                        "escort", "abadaba", "casino", "kasyno", "bukmacher", "doubleclick",
+                        "googlesyndication", "clickadu", "propellerads", "exoclick", "juicyads", "mgid"
+                    )
+                    if (badRedirectHosts.any { reqHost.contains(it) || low.contains(it) }) {
+                        return true
+                    }
+                    val allowedSameSite = reqHost == targetHost || reqHost.endsWith(".$targetHost") || targetHost.endsWith(".$reqHost")
+                    val isCfChallenge = low.contains("cdn-cgi") || low.contains("challenge-platform")
+                    return !allowedSameSite && !isCfChallenge
+                }
+
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     val reqUrl = request?.url?.toString()?.lowercase().orEmpty()
                     if (reqUrl.isBlank()) return null
                     val reqHost = reqUrl.substringAfter("://").substringBefore("/").substringBefore(":").removePrefix("www.")
@@ -232,7 +254,7 @@ class AiRouterPlugin : Plugin() {
                         if (cookies.isNotBlank()) {
                             configs[pos] = cfg.copy(cookie = cookies)
                             etCookie.post { etCookie.setText(cookies) }
-                            Toast.makeText(context, "Zalogowano ${cfg.site}", Toast.LENGTH_LONG).show()
+                            
                         }
                     }
                 }
@@ -247,7 +269,7 @@ class AiRouterPlugin : Plugin() {
                     if (cookies.isNotBlank()) {
                         configs[pos] = cfg.copy(cookie = cookies)
                         etCookie.setText(cookies)
-                        Toast.makeText(context, "Cookies zapisane", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Cookies zapisane", Toast.LENGTH_SHORT).show(); AiRouterLog.d("WebView", "saved cookies for ${cfg.site}")
                     }
                     webView.destroy()
                 }
@@ -342,6 +364,34 @@ class AiRouterPlugin : Plugin() {
         layout.addView(spSort)
         layout.addView(btnCheckHealth)
         layout.addView(tvHealthStatus)
+        val btnShowLogs = Button(context).apply {
+            text = "Logi AiRouter"
+            setOnClickListener {
+                val tvLog = android.widget.TextView(context).apply {
+                    text = AiRouterLog.dump()
+                    textSize = 11f
+                    setPadding(24, 24, 24, 24)
+                    setTextIsSelectable(true)
+                }
+                val logScroll = android.widget.ScrollView(context).apply { addView(tvLog) }
+                AlertDialog.Builder(context)
+                    .setTitle("Logi AiRouter")
+                    .setView(logScroll)
+                    .setPositiveButton("Kopiuj") { _, _ ->
+                        if (AiRouterLog.copyToClipboard(context)) {
+                            Toast.makeText(context, "Skopiowano logi AiRouter", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .setNeutralButton("Wyczyść") { _, _ ->
+                        AiRouterLog.clear()
+                        Toast.makeText(context, "Wyczyszczono logi AiRouter", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Zamknij", null)
+                    .show()
+            }
+        }
+        layout.addView(btnShowLogs)
+
         val scrollView = android.widget.ScrollView(context).apply {
             isFillViewport = true
             addView(layout)
