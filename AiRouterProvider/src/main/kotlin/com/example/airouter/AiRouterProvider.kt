@@ -87,6 +87,12 @@ class AiRouterProvider(
         if (rawLower.length < 2) return true
         val cleaned = rawLower.replace(Regex("""[^\p{L}\p{N}\s.]+"""), " ").replace(Regex("""\s+"""), " ").trim()
         if (cleaned.length < 2) return true
+        val junkPhrases = listOf(
+            "zgłoś naruszenie", "zglos naruszenie", "naruszenie", "prawa autorskie",
+            "regulamin", "polityka prywatności", "polityka prywatnosci", "dmca",
+            "kontakt", "ciasteczka", "cookies", "poszukiwane", "nowości", "nowosci"
+        )
+        if (junkPhrases.any { rawLower.contains(it) || cleaned.contains(it) }) return true
         val junkExact = setOf(
             "dladzieci", "dla dzieci", "listynew", "listy new", "rekomendacje", "rekomendacj",
             "premium", "regulamin", "kontakt", "logowanie", "zaloguj", "rejestracja",
