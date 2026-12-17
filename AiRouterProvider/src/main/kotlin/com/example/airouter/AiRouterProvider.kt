@@ -33,7 +33,10 @@ data class SiteConfig(
     val host: String get() = base.substringAfter("://").substringBefore("/").substringBefore(":")
 }
 
-class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
+class AiRouterProvider(
+    private val configs: List<SiteConfig>,
+    private val groupByCategory: Boolean = true
+) : MainAPI() {
     override var name = "AiRouter"
     override var lang = "pl"
     override var mainUrl = configs.firstOrNull()?.base?.plus("/") ?: "https://maxvod.tv/"
@@ -121,6 +124,8 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         }
     }
 
+    private val checkedSites = ConcurrentHashMap.newKeySet<String>()
+
     private suspend fun isSiteDead(cfg: SiteConfig): Boolean {
         val h = cfg.host
         if (h.isBlank() || h in deadSites) return true
@@ -128,6 +133,15 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             deadSites.add(h)
             Log.w("AiRouter", "SINKHOLE $h")
             return true
+        }
+        if (checkedSites.add(h)) {
+            val probe = getDoc(cfg.base + "/", timeoutMs = 6_000L)
+            val bodyLen = probe?.body()?.text()?.trim()?.length ?: 0
+            if (probe == null || bodyLen < 40) {
+                deadSites.add(h)
+                Log.w("AiRouter", "SELF-CHECK DEAD $h (len=$bodyLen)")
+                return true
+            }
         }
         return false
     }
@@ -276,7 +290,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             }
         }
 
-        val lists: List<HomePageList> = if (grouped.isNotEmpty()) {
+        val lists: List<HomePageList> = if (groupByCategory && grouped.isNotEmpty()) {
             grouped.mapNotNull { (cat, items) -> if (items.isNotEmpty()) HomePageList(cat, items) else null }
         } else {
             perSite.map { (cfg, items) -> HomePageList(cfg.host, items) }
