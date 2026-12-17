@@ -46,6 +46,13 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
     private val deadSites = ConcurrentHashMap.newKeySet<String>()
     private val httpSemaphore = Semaphore(6)
 
+    private val junkTitles = setOf(
+        "ogladaj teraz", "ogladaj", "zobacz", "zobacz wiecej", "wiecej", "play", "watch", "watch now",
+        "filmy", "seriale", "film", "serial", "4k", "hd", "fhd", "cam", "sd", "dvd",
+        "lektor", "napisy", "dubbing", "pl", "wszystkie", "kategorie", "gatunki",
+        "logowanie", "zaloguj", "rejestracja", "nowosci", "popularne", "polecane", "top"
+    )
+
     class CfInterceptor(private val killer: CloudflareKiller) : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val req = chain.request()
@@ -69,6 +76,26 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+    }
+
+    private fun isJunkTitle(text: String): Boolean {
+        val norm = normalizeText(text)
+        return norm.isBlank() || norm.length <= 1 || norm in junkTitles
+    }
+
+    private fun isJunkUrl(url: String): Boolean {
+        val lower = url.lowercase().substringBefore("#")
+        val path = lower.substringAfter("://").substringAfter("/", "").trimEnd('/')
+        if (path.isBlank()) return true
+        val badSegments = listOf(
+            "category/", "kategoria/", "kategorie/", "genre/", "gatunek/", "tag/",
+            "request-film", "login", "register", "regulamin", "kontakt", "polityka",
+            "page/", "strona/", "rok/", "year/", "quality=", "sort="
+        )
+        if (badSegments.any { path.contains(it) }) return true
+        val exactBad = setOf("movies", "movie", "filmy", "film", "series", "seriale", "serial", "4k", "hd")
+        if (path in exactBad) return true
+        return false
     }
 
     private fun matchesQuery(title: String, url: String, queryTokens: List<String>): Boolean {
@@ -139,44 +166,63 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         }
     }
 
+    private fun slugToTitle(url: String): String {
+        return url.substringAfterLast("/")
+            .substringBefore("?")
+            .replace("-", " ")
+            .replace("_", " ")
+            .trim()
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+    }
+
     private fun parseSearchElements(
         elements: org.jsoup.select.Elements,
         base: String,
-        siteLabel: String,
-        seen: MutableSet<String>? = null,
+        hostLabel: String,
+        prefixHost: Boolean,
         queryTokens: List<String> = emptyList()
     ): List<SearchResponse> {
-        val out = mutableListOf<SearchResponse>()
+        val byUrl = LinkedHashMap<String, SearchResponse>()
         for (el in elements) {
             val a = if (el.tagName().equals("a", true)) el else el.selectFirst("a[href]")
             val href = a?.attr("href")?.trim().orEmpty()
             if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:", true)) continue
             val abs = absUrl(base, href)
-            if (abs.contains("/category/", true) || abs.contains("/request-film", true) || abs.endsWith("/movies", true)) continue
-            val rawTitle = a?.text()?.trim().orEmpty()
-                .ifBlank { el.attr("title").trim() }
-                .ifBlank { abs.substringAfterLast("/").substringBefore("?").replace("-", " ").replace("_", " ").trim() }
-            if (rawTitle.isBlank()) continue
-            if (queryTokens.isNotEmpty() && !matchesQuery(rawTitle, abs, queryTokens)) continue
-            if (seen != null && !seen.add(abs)) continue
-            val displayTitle = "[$siteLabel] $rawTitle"
-            val imgEl = el.selectFirst("img")
-            val rawPoster = imgEl?.attr("data-src")?.takeIf { it.isNotBlank() }
-                ?: imgEl?.attr("data-lazy-src")?.takeIf { it.isNotBlank() }
+            if (isJunkUrl(abs)) continue
+
+            val card = el.closest("article, .movie-card, .card, .item, .post, .film, .video-item") ?: el
+            val imgEl = el.selectFirst("img") ?: card.selectFirst("img")
+            val rawPoster = imgEl?.attr("data-src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
+                ?: imgEl?.attr("data-lazy-src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
                 ?: imgEl?.attr("src")?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
             val poster = rawPoster?.let { absUrl(base, it) }
+
+            val candidates = listOf(
+                card.selectFirst("h1, h2, h3, h4, .title, .name, .movie-title")?.text()?.trim().orEmpty(),
+                a?.attr("title")?.trim().orEmpty(),
+                imgEl?.attr("alt")?.trim().orEmpty(),
+                a?.text()?.trim().orEmpty()
+            )
+            val rawTitle = candidates.firstOrNull { !isJunkTitle(it) } ?: slugToTitle(abs)
+            if (isJunkTitle(rawTitle)) continue
+
+            if (queryTokens.isNotEmpty() && !matchesQuery(rawTitle, abs, queryTokens)) continue
+
+            val displayTitle = if (prefixHost) "[$hostLabel] $rawTitle" else rawTitle
             val type = if (abs.contains("/series/", true) || abs.contains("/serial/", true) || abs.contains("/odcinek", true)) {
                 TvType.TvSeries
             } else {
                 TvType.Movie
             }
-            out.add(
-                newMovieSearchResponse(displayTitle, abs, type) {
+
+            val existing = byUrl[abs]
+            if (existing == null || (existing.posterUrl.isNullOrBlank() && !poster.isNullOrBlank())) {
+                byUrl[abs] = newMovieSearchResponse(displayTitle, abs, type) {
                     this.posterUrl = poster
                 }
-            )
+            }
         }
-        return out
+        return byUrl.values.toList()
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse? {
@@ -189,8 +235,10 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                     if (isSiteDead(cfg)) return@async null
                     val doc = getDoc(cfg.base + "/", timeoutMs = 10_000L) ?: return@async null
                     val links = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]")
-                    val parsed = parseSearchElements(links, cfg.base, cfg.site).distinctBy { it.url }.take(24)
-                    if (parsed.isNotEmpty()) HomePageList(cfg.site, parsed) else null
+                    val parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
+                        .sortedByDescending { !it.posterUrl.isNullOrBlank() }
+                        .take(24)
+                    if (parsed.isNotEmpty()) HomePageList(cfg.host, parsed) else null
                 }
             }.awaitAll().filterNotNull()
         }
@@ -200,7 +248,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse>? {
         if (query.startsWith("http://") || query.startsWith("https://")) {
-            val cleanTitle = query.substringAfterLast("/").substringBefore("?").replace("-", " ").ifBlank { query }
+            val cleanTitle = slugToTitle(query).ifBlank { query }
             return listOf(newMovieSearchResponse(cleanTitle, query, TvType.Movie))
         }
         if (configs.isEmpty()) return emptyList()
@@ -208,7 +256,6 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         val q = query.trim().replace(Regex("\\s+"), "+")
         val queryTokens = normalizeText(query).split(" ").filter { it.length >= 2 }
         val templates = listOf("search?q=", "szukaj?q=", "?s=", "api/search?q=")
-        val seen = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
 
         val allHits: List<SearchResponse> = coroutineScope {
@@ -223,7 +270,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                             "article, div.post, div.item, div.movie-card, a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]"
                         )
                         if (els.isNotEmpty()) {
-                            val parsed = parseSearchElements(els, cfg.base, cfg.site, seen, queryTokens)
+                            val parsed = parseSearchElements(els, cfg.base, cfg.host, prefixHost = true, queryTokens = queryTokens)
                             if (parsed.isNotEmpty()) {
                                 siteHits.addAll(parsed)
                                 break
@@ -235,7 +282,9 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             }.awaitAll().flatten()
         }
 
-        return allHits.distinctBy { it.url }
+        return allHits
+            .sortedByDescending { !it.posterUrl.isNullOrBlank() }
+            .distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -246,7 +295,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         val h1Text: String = doc.selectFirst("h1")?.text()?.trim().orEmpty()
         val rawHeadTitle: String = doc.selectFirst("title")?.text()?.trim().orEmpty()
         val cleanHeadTitle: String = rawHeadTitle.substringBefore("|").substringBefore("-").trim()
-        val fallbackSlug: String = url.substringAfterLast("/").substringBefore("?").replace("-", " ").trim()
+        val fallbackSlug: String = slugToTitle(url)
         val title: String = when {
             h1Text.isNotEmpty() -> h1Text
             cleanHeadTitle.isNotEmpty() -> cleanHeadTitle
@@ -386,7 +435,6 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             ).filter { it.isNotBlank() }.joinToString(" • ")
 
             try {
-                // 1) Najpierw próbuj cast-url (często daje bezpośredni stream wideo)
                 val castResp = app.get(
                     "${base.trimEnd('/')}/api/player/cast-url/$uuid$variant",
                     referer = playerUrl,
@@ -400,7 +448,6 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                     continue
                 }
 
-                // 2) Standardowy /api/player/url/{uuid} -> playHtml -> meta refresh / video src
                 val apiResp = app.get(
                     "${base.trimEnd('/')}/api/player/url/$uuid$variant",
                     referer = playerUrl,
