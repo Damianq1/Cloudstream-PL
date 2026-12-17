@@ -19,6 +19,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLPeerUnverifiedException
 
@@ -35,9 +36,10 @@ data class SiteConfig(
 class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
     override var name = "AiRouter"
     override var lang = "pl"
-    override var mainUrl = configs.firstOrNull()?.base?.plus("/") ?: ""
+    override var mainUrl = configs.firstOrNull()?.base?.plus("/") ?: "https://maxvod.tv/"
     override val hasMainPage = true
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+    override val mainPage = mainPageOf("" to "Strony główne")
 
     private val cfKiller by lazy { CloudflareKiller() }
     private val interceptor by lazy { CfInterceptor(cfKiller) }
@@ -59,6 +61,21 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         configs.firstOrNull { it.host.equals(host.substringBefore(":"), true) }
 
     private fun cookieFor(host: String): String = configFor(host)?.cookie ?: ""
+
+    private fun normalizeText(input: String): String {
+        val nfd = Normalizer.normalize(input.lowercase(), Normalizer.Form.NFD)
+        return nfd.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace("ł", "l")
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun matchesQuery(title: String, url: String, queryTokens: List<String>): Boolean {
+        if (queryTokens.isEmpty()) return true
+        val haystack = normalizeText("$title ${url.substringAfterLast("/")}")
+        return queryTokens.all { token -> haystack.contains(token) }
+    }
 
     private suspend fun isSinkhole(host: String): Boolean = withContext(Dispatchers.IO) {
         try {
@@ -97,7 +114,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         url: String,
         referer: String? = null,
         headers: Map<String, String> = emptyMap(),
-        timeoutMs: Long = 12_000L
+        timeoutMs: Long = 10_000L
     ): org.jsoup.nodes.Document? {
         val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
         if (host in deadSites) return null
@@ -126,7 +143,8 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         elements: org.jsoup.select.Elements,
         base: String,
         siteLabel: String,
-        seen: MutableSet<String>? = null
+        seen: MutableSet<String>? = null,
+        queryTokens: List<String> = emptyList()
     ): List<SearchResponse> {
         val out = mutableListOf<SearchResponse>()
         for (el in elements) {
@@ -134,11 +152,13 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             val href = a?.attr("href")?.trim().orEmpty()
             if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:", true)) continue
             val abs = absUrl(base, href)
-            if (seen != null && !seen.add(abs)) continue
+            if (abs.contains("/category/", true) || abs.contains("/request-film", true) || abs.endsWith("/movies", true)) continue
             val rawTitle = a?.text()?.trim().orEmpty()
                 .ifBlank { el.attr("title").trim() }
                 .ifBlank { abs.substringAfterLast("/").substringBefore("?").replace("-", " ").replace("_", " ").trim() }
             if (rawTitle.isBlank()) continue
+            if (queryTokens.isNotEmpty() && !matchesQuery(rawTitle, abs, queryTokens)) continue
+            if (seen != null && !seen.add(abs)) continue
             val displayTitle = "[$siteLabel] $rawTitle"
             val imgEl = el.selectFirst("img")
             val rawPoster = imgEl?.attr("data-src")?.takeIf { it.isNotBlank() }
@@ -175,16 +195,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             }.awaitAll().filterNotNull()
         }
 
-        if (lists.isNotEmpty()) {
-            return newHomePageResponse(lists)
-        }
-
-        val fallbackResults = search("a").orEmpty().take(30)
-        return if (fallbackResults.isNotEmpty()) {
-            newHomePageResponse(listOf(HomePageList("Polecane", fallbackResults)))
-        } else {
-            newHomePageResponse(emptyList())
-        }
+        return newHomePageResponse(lists)
     }
 
     override suspend fun search(query: String): List<SearchResponse>? {
@@ -195,7 +206,8 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         if (configs.isEmpty()) return emptyList()
 
         val q = query.trim().replace(Regex("\\s+"), "+")
-        val templates = listOf("?s=", "search?q=", "szukaj?q=", "api/search?q=")
+        val queryTokens = normalizeText(query).split(" ").filter { it.length >= 2 }
+        val templates = listOf("search?q=", "szukaj?q=", "?s=", "api/search?q=")
         val seen = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
 
@@ -206,12 +218,12 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                     val siteHits = mutableListOf<SearchResponse>()
                     for (t in templates) {
                         val url = cfg.base.trimEnd('/') + "/" + t + q
-                        val doc = getDoc(url, referer = cfg.base + "/", timeoutMs = 9_000L) ?: continue
+                        val doc = getDoc(url, referer = cfg.base + "/", timeoutMs = 8_000L) ?: continue
                         val els = doc.select(
                             "article, div.post, div.item, div.movie-card, a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]"
                         )
                         if (els.isNotEmpty()) {
-                            val parsed = parseSearchElements(els, cfg.base, cfg.site, seen)
+                            val parsed = parseSearchElements(els, cfg.base, cfg.site, seen, queryTokens)
                             if (parsed.isNotEmpty()) {
                                 siteHits.addAll(parsed)
                                 break
@@ -275,12 +287,13 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         val host = data.substringAfter("://").substringBefore("/").substringBefore(":")
         val cfg = configFor(host)
         val base = cfg?.base ?: mainUrl.trimEnd('/')
+        Log.w("AiRouter", "loadLinks start: $data (cookie=${cfg?.cookie?.isNotBlank() == true})")
         var added = false
         if (host.contains("maxvod", true)) {
             try {
                 added = resolveMaxVod(data, base, cfg?.cookie ?: "", subtitleCallback, callback)
             } catch (e: Exception) {
-                Log.w("AiRouter", "maxvod ${e.message}")
+                Log.w("AiRouter", "maxvod err: ${e.message}")
             }
             if (added) return true
         }
@@ -300,6 +313,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             val rawSrc = ifr.attr("src").trim()
             if (rawSrc.isBlank()) return@forEach
             val src = absUrl(base, rawSrc)
+            Log.w("AiRouter", "loadLinks iframe: $src")
             try {
                 loadExtractor(src, data, subtitleCallback, callback)
                 added = true
@@ -319,22 +333,34 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         val movieDoc = try {
             app.get(movieUrl, headers = h, interceptor = interceptor).document
         } catch (e: Exception) {
+            Log.w("AiRouter", "maxvod movieDoc fail: ${e.message}")
             return false
         }
-        val iframe = movieDoc.selectFirst("iframe[src]")?.attr("src")?.trim() ?: return false
+        val iframe = movieDoc.selectFirst("iframe[src]")?.attr("src")?.trim()
+        if (iframe.isNullOrBlank()) {
+            Log.w("AiRouter", "maxvod brak iframe na $movieUrl (zalogowany=${cookie.isNotBlank()})")
+            return false
+        }
         val playerUrl = absUrl(base, iframe)
+        Log.w("AiRouter", "maxvod playerUrl: $playerUrl")
         val playerHtml = try {
             app.get(playerUrl, referer = movieUrl, headers = h, interceptor = interceptor).text
         } catch (e: Exception) {
+            Log.w("AiRouter", "maxvod playerHtml fail: ${e.message}")
             return false
         }
-        val sourcesMatch = Regex("SOURCES\\s*=\\s*(\\[[^\\]]+\\])").find(playerHtml) ?: return false
+        val sourcesMatch = Regex("SOURCES\\s*=\\s*(\\[[^\\]]+\\])").find(playerHtml)
+        if (sourcesMatch == null) {
+            Log.w("AiRouter", "maxvod brak SOURCES w playerHtml (len=${playerHtml.length})")
+            return false
+        }
         val sources = org.json.JSONArray(sourcesMatch.groupValues[1])
         val uuids = LinkedHashSet<String>()
         for (i in 0 until sources.length()) {
             val u = sources.getJSONObject(i).optString("uuid")
             if (u.isNotBlank()) uuids.add(u)
         }
+        Log.w("AiRouter", "maxvod uuids: ${uuids.size}")
         var found = false
         uuids.forEach { uuid ->
             try {
@@ -351,6 +377,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                     Regex("<meta[^>]+http-equiv=['\"]refresh['\"][^>]+content=['\"][^'\"]*url=['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE)
                         .find(playHtml)?.let { mr ->
                             val stream = mr.groupValues[1].trim()
+                            Log.w("AiRouter", "maxvod stream: $stream")
                             if (stream.startsWith("http") && (
                                     stream.contains(".mp4", true) ||
                                         stream.contains(".m3u8", true) ||
