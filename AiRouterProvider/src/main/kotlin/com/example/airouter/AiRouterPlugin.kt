@@ -365,12 +365,24 @@ class AiRouterPlugin : Plugin() {
                                     val low = body.lowercase()
                                     val isCf = low.contains("cdn-cgi") || low.contains("just a moment") ||
                                         low.contains("challenge-platform") || low.contains("cf-browser-verification")
-                                    val needsCookie = isCf || low.contains("cookie") || low.contains("ciastecz")
+                                    val hasCookieSent = c.cookie.isNotBlank()
+                                    val loginRedirect = resp.request.url.encodedPath.contains("login", true) ||
+                                        resp.request.url.encodedPath.contains("zaloguj", true) ||
+                                        resp.request.url.encodedPath.contains("auth", true)
+                                    val explicitCookieWall = low.contains("cookies are required") ||
+                                        low.contains("enable cookies") ||
+                                        low.contains("wymagane ciasteczka") ||
+                                        low.contains("włącz cookies") ||
+                                        low.contains("wlacz cookies") ||
+                                        low.contains("zaloguj się, aby") ||
+                                        low.contains("zaloguj sie, aby")
+                                    val needsCookie = isCf || resp.code == 401 || resp.code == 403 ||
+                                        (!hasCookieSent && (loginRedirect || explicitCookieWall))
                                     if (resp.isSuccessful && body.trim().length >= 80 && !isCf) {
                                         status = "ok"
                                     } else if (needsCookie && status != "ok") {
                                         status = "cookie"
-                                    } else if (resp.code == 404 && status != "ok") {
+                                    } else if (status != "ok") {
                                         status = "fail"
                                     }
                                 }
