@@ -249,54 +249,6 @@ class AiRouterPlugin : Plugin() {
             text = "Grupuj we wspólne kategorie (odznacz = osobne źródła)"
             isChecked = prefs.getBoolean("group_by_category", true)
         }
-        val tvHealthStatus = android.widget.TextView(context).apply {
-            text = "Samokontrola źródeł: nie sprawdzano"
-            setPadding(0, 12, 0, 8)
-        }
-        val btnCheckHealth = Button(context).apply {
-            text = "Sprawdź źródła"
-            setOnClickListener {
-                tvHealthStatus.text = "Sprawdzanie ${configs.size} źródeł..."
-                Thread {
-                    val okList = mutableListOf<String>()
-                    val failList = mutableListOf<String>()
-                    for (c in configs) {
-                        val target = if (c.site.startsWith("http")) c.site.trimEnd('/') + "/" else "https://${c.site.trimEnd('/')}/"
-                        val reachable = try {
-                            val req = okhttp3.Request.Builder()
-                                .url(target)
-                                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
-                                .build()
-                            val client = okhttp3.OkHttpClient.Builder()
-                                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-                                .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-                                .followRedirects(true)
-                                .build()
-                            client.newCall(req).execute().use { resp ->
-                                val body = resp.body?.string()?.trim().orEmpty()
-                                resp.isSuccessful && body.length >= 40
-                            }
-                        } catch (_: Exception) {
-                            false
-                        }
-                        val label = c.site.substringAfter("://").substringBefore("/")
-                        if (reachable) okList.add(label) else failList.add(label)
-                    }
-                    tvHealthStatus.post {
-                        tvHealthStatus.text = "Działają (${okList.size}): ${okList.joinToString(", ").ifBlank { "brak" }}\n" +
-                            "Problemy (${failList.size}): ${failList.joinToString(", ").ifBlank { "brak" }}"
-                    }
-                }.start()
-            }
-        }
-        layout.addView(cbGroupByCategory)
-        layout.addView(btnCheckHealth)
-        layout.addView(tvHealthStatus)
-
-        val cbGroupByCategory = CheckBox(context).apply {
-            text = "Grupuj we wspólne kategorie (odznacz = osobne źródła)"
-            isChecked = prefs.getBoolean("group_by_category", true)
-        }
         val sortLabels = listOf("Domyślnie (kolejność strony)", "Alfabetycznie (A-Z)")
         val sortKeys = listOf("default", "name")
         val spSort = Spinner(context).apply {
