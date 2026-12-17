@@ -403,16 +403,16 @@ class AiRouterProvider(
             val cleanUrl = normalizeCleanUrl(e.url, cfg.base) ?: continue
             if (isJunkMediaUrl(cleanUrl)) continue
             if (!seen.add(cleanUrl)) continue
-            val posterUrl = e.poster?.let { normalizeCleanUrl(it, cfg.base) }
+            val resolvedPoster = e.poster?.let { normalizeCleanUrl(it, cfg.base) }
             val lowSec = e.section.lowercase()
             val isSeries = lowSec.contains("serial") || lowSec.contains("sezon") || lowSec.contains("tv")
             val item: SearchResponse = if (isSeries) {
                 newTvSeriesSearchResponse(cleanTitle, cleanUrl, TvType.TvSeries, false) {
-                    posterUrl = posterUrl
+                    this.posterUrl = resolvedPoster
                 }
             } else {
                 newMovieSearchResponse(cleanTitle, cleanUrl, TvType.Movie, false) {
-                    posterUrl = posterUrl
+                    this.posterUrl = resolvedPoster
                 }
             }
             out.add(item)
