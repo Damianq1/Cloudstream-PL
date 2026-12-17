@@ -349,7 +349,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         val plot = doc.select(".description, .plot, [itemprop=description], meta[name=description], p")
             .mapNotNull { el ->
                 val txt = (if (el.tagName().equals("meta", true)) el.attr("content") else el.text())
-                    .replace(Regex("\s+"), " ")
+                    .replace(Regex("""\s+"""), " ")
                     .trim()
                 val low = txt.lowercase()
                 if (txt.length < 15 || badPlotMarkers.any { low.contains(it) }) null else txt
