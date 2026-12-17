@@ -257,11 +257,44 @@ class AiRouterProvider(
         if (configs.isEmpty()) return newHomePageResponse(emptyList())
         val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
 
+        val siteNotices = ConcurrentHashMap<String, String>()
+
+        fun noticeItem(cfg: SiteConfig, label: String): SearchResponse =
+            newMovieSearchResponse(label, cfg.base, TvType.Movie)
+
+        fun detectBlockReason(htmlLower: String, hasCookie: Boolean): String {
+            val isCf = htmlLower.contains("cdn-cgi") ||
+                htmlLower.contains("turnstile") ||
+                htmlLower.contains("just a moment") ||
+                htmlLower.contains("attention required") ||
+                htmlLower.contains("cf-browser-verification") ||
+                htmlLower.contains("challenge-platform")
+            return when {
+                isCf -> "Odblokuj Cloudflare (WebView w ustawieniach)"
+                !hasCookie && (htmlLower.contains("zaloguj") || htmlLower.contains("login") || htmlLower.contains("wyloguj") || htmlLower.contains("cookie")) ->
+                    "Odśwież ciasteczka w ustawieniach"
+                hasCookie -> "Odśwież ciasteczka / brak treści"
+                else -> "Brak dostępu lub brak treści"
+            }
+        }
+
         val perSite: List<Pair<SiteConfig, List<SearchResponse>>> = coroutineScope {
             ordered.map { cfg ->
                 async {
-                    if (isSiteDead(cfg)) return@async null
-                    val doc = getDoc(cfg.base + "/", timeoutMs = 10_000L) ?: return@async null
+                    if (isSiteDead(cfg)) {
+                        siteNotices[cfg.host] = "Odblokuj Cloudflare (WebView w ustawieniach)"
+                        return@async cfg to listOf(noticeItem(cfg, "${cfg.host}: Odblokuj Cloudflare (WebView w ustawieniach)"))
+                    }
+                    val doc = getDoc(cfg.base + "/", timeoutMs = 10_000L)
+                    if (doc == null) {
+                        val msg = if (cfg.cookie.isBlank()) {
+                            "Odblokuj Cloudflare lub odśwież ciasteczka"
+                        } else {
+                            "Odśwież ciasteczka w ustawieniach"
+                        }
+                        siteNotices[cfg.host] = msg
+                        return@async cfg to listOf(noticeItem(cfg, "${cfg.host}: $msg"))
+                    }
                     var links = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/filmy/], a[href*=/vid/], a[href*=/series/], a[href*=/serial], a[href*=epizod,], a[href*=seriale-online-]")
                     var parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
                     if (parsed.isEmpty()) {
@@ -276,7 +309,13 @@ class AiRouterProvider(
                         .sortedByDescending { !it.posterUrl.isNullOrBlank() }
                         .take(24)
                     Log.w("AiRouter", "mainPage ${cfg.host}: raw=${links.size} parsed=${parsed.size} cleaned=${cleaned.size}")
-                    if (cleaned.isNotEmpty()) cfg to cleaned else null
+                    if (cleaned.isNotEmpty()) {
+                        cfg to cleaned
+                    } else {
+                        val reason = detectBlockReason(doc.html().lowercase(), cfg.cookie.isNotBlank())
+                        siteNotices[cfg.host] = reason
+                        cfg to listOf(noticeItem(cfg, "${cfg.host}: $reason"))
+                    }
                 }
             }.awaitAll().filterNotNull()
         }
@@ -308,13 +347,31 @@ class AiRouterProvider(
         fun applySort(items: List<SearchResponse>): List<SearchResponse> =
             if (sortMode == "name") items.sortedBy { it.name.lowercase() } else items
 
+        val actionItems: List<SearchResponse> = perSite.flatMap { (cfg, items) ->
+            val reason = siteNotices[cfg.host]
+            if (reason != null) {
+                listOf(noticeItem(cfg, "${cfg.host}: $reason"))
+            } else {
+                items.filter { it.url == cfg.base }
+            }
+        }.distinctBy { it.name }
+
         val lists: List<HomePageList> = if (groupByCategory && grouped.isNotEmpty()) {
-            grouped.mapNotNull { (cat, items) ->
-                val sorted = applySort(items)
+            val baseLists = grouped.mapNotNull { (cat, items) ->
+                val realItems = items.filter { it.url != mainUrl.trimEnd('/') && !it.name.contains(": Odblokuj Cloudflare", true) && !it.name.contains(": Odśwież ciasteczka", true) && !it.name.contains(": Brak dostępu", true) }
+                val sorted = applySort(realItems)
                 if (sorted.isNotEmpty()) HomePageList(cat, sorted) else null
             }
+            if (actionItems.isNotEmpty()) {
+                baseLists + HomePageList("Wymaga akcji / Cloudflare / Ciasteczka", actionItems)
+            } else {
+                baseLists
+            }
         } else {
-            perSite.map { (cfg, items) -> HomePageList(cfg.host, applySort(items)) }
+            perSite.map { (cfg, items) ->
+                val isNoticeOnly = siteNotices.containsKey(cfg.host)
+                HomePageList(cfg.host, if (isNoticeOnly) items else applySort(items))
+            }
         }
 
         return newHomePageResponse(lists)
