@@ -101,6 +101,103 @@ class AiRouterProvider(
         return false
     }
 
+    private fun isJunkUrl(url: String): Boolean {
+        val lower = url.lowercase().substringBefore("#")
+        val path = lower.substringAfter("://").substringAfter("/", "").trimEnd('/')
+        if (path.isBlank()) return true
+        val badSegments = listOf(
+            "category/", "kategoria/", "kategorie/", "genre/", "gatunek/", "tag/",
+            "/cat/", "sort:", "quality:", "request-film", "login", "register",
+            "regulamin", "kontakt", "polityka", "page/", "strona/", "rok/", "year/",
+            "quality=", "sort=", "feed/", "comments/", "dodaj-wideo", "index/",
+            "movie/add", "wp-content/", "wp-json/", "cdn-cgi/",
+            "filmy-top-20", "all-categories", "/chat", "/dir/", "/ranking/",
+            "/abuse", "/faq", "/lost-password", "dodaj-linki", "{{"
+        )
+        if (badSegments.any { path.contains(it) }) return true
+        val exactBad = setOf("movies", "movie", "filmy", "film", "series", "seriale", "serial", "4k", "hd")
+        if (path in exactBad) return true
+        return false
+    }
+
+    private fun matchesQuery(title: String, url: String, queryTokens: List<String>): Boolean {
+        if (queryTokens.isEmpty()) return true
+        val haystack = normalizeText("$title ${url.substringAfterLast("/")}")
+        return queryTokens.all { token -> haystack.contains(token) }
+    }
+
+    private suspend fun isSinkhole(host: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val ip = InetAddress.getByName(host).hostAddress ?: ""
+            ip.startsWith("192.0.2.") ||
+                ip.startsWith("198.51.100.") ||
+                ip.startsWith("203.0.113.") ||
+                ip == "0.0.0.0" ||
+                ip == "127.0.0.1"
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private val checkedSites = ConcurrentHashMap.newKeySet<String>()
+
+    private suspend fun isSiteDead(cfg: SiteConfig): Boolean {
+        val h = cfg.host
+        if (h.isBlank() || h in deadSites) return true
+        if (isSinkhole(h)) {
+            deadSites.add(h)
+            Log.w("AiRouter", "SINKHOLE $h")
+            return true
+        }
+        if (checkedSites.add(h)) {
+            val probe = getDoc(cfg.base + "/", timeoutMs = 6_000L)
+            val bodyLen = probe?.body()?.text()?.trim()?.length ?: 0
+            if (probe == null || bodyLen < 40) {
+                deadSites.add(h)
+                Log.w("AiRouter", "SELF-CHECK DEAD $h (len=$bodyLen)")
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun absUrl(base: String, href: String): String {
+        val b = base.trimEnd('/')
+        val h = href.trim()
+        return when {
+            h.startsWith("http://") || h.startsWith("https://") -> h
+            h.startsWith("//") -> "https:$h"
+            h.startsWith("/") -> "$b$h"
+            else -> "$b/$h"
+        }
+    }
+
+    private suspend fun getDoc(
+        url: String,
+        referer: String? = null,
+        timeoutMs: Long = 10_000L
+    ): org.jsoup.nodes.Document? = withTimeoutOrNull(timeoutMs) {
+        httpSemaphore.withPermit {
+            try {
+                val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
+                val cookie = cookieFor(host)
+                val headers = buildMap {
+                    put("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+                    if (cookie.isNotBlank()) put("Cookie", cookie)
+                }
+                val res = app.get(url, referer = referer, headers = headers, interceptor = interceptor)
+                res.document
+            } catch (e: Exception) {
+                when (e) {
+                    is UnknownHostException, is SocketTimeoutException, is IOException, is SSLPeerUnverifiedException ->
+                        Log.w("AiRouter", "getDoc net err ($url): ${e.message}")
+                    else -> Log.w("AiRouter", "getDoc err ($url): ${e.message}")
+                }
+                null
+            }
+        }
+    }
+
     private fun slugToTitle(url: String): String {
         val rawPart = url.substringAfterLast("/").substringBefore("?").substringBeforeLast(".html")
         if (rawPart.startsWith("epizod,", true)) {
