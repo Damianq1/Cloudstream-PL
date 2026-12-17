@@ -630,8 +630,8 @@ class AiRouterProvider(
                         } catch (_: Exception) { }
                     }
                 }
-                Regex("""https?://[^"'\s<>\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\]*)?""", RegexOption.IGNORE_CASE)
-                    .findAll(pDoc.html().replace("\/", "/"))
+                Regex("""https?://[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
+                    .findAll(pDoc.html().replace("\\/", "/"))
                     .forEach { m ->
                         val media = m.value
                         if (seenLinks.add(media)) {
