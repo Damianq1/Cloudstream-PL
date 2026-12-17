@@ -101,7 +101,30 @@ class AiRouterProvider(
         return false
     }
 
+    private fun extractHost(url: String): String =
+        url.substringAfter("://").substringBefore("/").substringBefore(":").lowercase().removePrefix("www.")
+
+    private fun isBlockedRedirectUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        if (lower.isBlank() || lower.startsWith("javascript:") || lower.startsWith("mailto:") || lower.startsWith("tel:")) {
+            return true
+        }
+        val host = extractHost(lower)
+        val blockedHosts = setOf(
+            "doubleclick.net", "googlesyndication.com", "googletagmanager.com", "google-analytics.com",
+            "adservice.google.com", "facebook.com", "m.facebook.com", "l.facebook.com",
+            "twitter.com", "x.com", "instagram.com", "tiktok.com", "t.me", "telegram.me",
+            "bit.ly", "tinyurl.com", "adf.ly", "ouo.io", "linkvertise.com", "shrinke.me", "cuty.io"
+        )
+        if (host in blockedHosts || blockedHosts.any { host.endsWith(".$it") }) return true
+        val blockedPatterns = listOf(
+            "sharer.php", "intent/tweet", "popunder", "clickadu", "propellerads", "exoclick", "juicyads", "mgid"
+        )
+        return blockedPatterns.any { lower.contains(it) }
+    }
+
     private fun isJunkUrl(url: String): Boolean {
+        if (isBlockedRedirectUrl(url)) return true
         val lower = url.lowercase().substringBefore("#")
         val path = lower.substringAfter("://").substringAfter("/", "").trimEnd('/')
         if (path.isBlank()) return true
@@ -112,11 +135,13 @@ class AiRouterProvider(
             "quality=", "sort=", "feed/", "comments/", "dodaj-wideo", "index/",
             "movie/add", "wp-content/", "wp-json/", "cdn-cgi/",
             "filmy-top-20", "all-categories", "/chat", "/dir/", "/ranking/",
-            "/abuse", "/faq", "/lost-password", "dodaj-linki", "{{"
+            "/abuse", "/faq", "/lost-password", "dodaj-linki",
+            "prawa-autorskie", "zglos-naruszenie", "poszukiwane", "{{", "}}"
         )
         val extraBad = listOf(
-            "dla-dzieci", "dladzieci", "listy", "rekomendacj", "nowosci", "nowości",
-            "top-filmy", "top-seriale", "ranking", "kontakt", "regulamin", "cookies"
+            "dla-dzieci", "dla-dzieci-pl", "dladzieci", "listy", "poszukiwane", "news",
+            "rekomendacj", "nowosci", "nowości", "top-filmy", "top-seriale", "ranking",
+            "kontakt", "regulamin", "cookies", "prawa-autorskie", "zglos-naruszenie", "online"
         )
         if (badSegments.any { path.contains(it) } || extraBad.any { path == it || path.startsWith("$it/") }) return true
         val exactBad = setOf("movies", "movie", "filmy", "film", "series", "seriale", "serial", "4k", "hd")
@@ -190,6 +215,10 @@ class AiRouterProvider(
                     if (cookie.isNotBlank()) put("Cookie", cookie)
                 }
                 val res = app.get(url, referer = referer, headers = headers, interceptor = interceptor)
+                if (isBlockedRedirectUrl(res.url)) {
+                    Log.w("AiRouter", "getDoc blocked redirect ($url -> ${res.url})")
+                    return@withPermit null
+                }
                 res.document
             } catch (e: Exception) {
                 when (e) {
@@ -234,6 +263,11 @@ class AiRouterProvider(
             if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:", true)) continue
             val abs = absUrl(base, href)
             if (isJunkUrl(abs)) continue
+            val baseHost = extractHost(base)
+            val absHost = extractHost(abs)
+            if (baseHost.isNotBlank() && absHost.isNotBlank() && absHost != baseHost && !absHost.endsWith(".$baseHost")) {
+                continue
+            }
 
             val card = el.closest("article, .movie-card, .card, .item, .post, .film, .video-item") ?: el
             val imgEl = el.selectFirst("img") ?: card.selectFirst("img")
