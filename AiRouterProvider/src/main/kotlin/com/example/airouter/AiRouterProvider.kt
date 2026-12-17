@@ -356,6 +356,14 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             }
             if (added) return true
         }
+        if (host.contains("ekino", true)) {
+            try {
+                added = resolveEkino(data, base, subtitleCallback, callback)
+            } catch (e: Exception) {
+                Log.w("AiRouter", "ekino err: ${e.message}")
+            }
+            if (added) return true
+        }
         val doc = getDoc(data) ?: return false
         val seenLinks = LinkedHashSet<String>()
 
@@ -434,6 +442,46 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             } catch (_: Exception) { }
         }
         return added
+    }
+
+    private suspend fun resolveEkino(
+        movieUrl: String,
+        base: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val doc = getDoc(movieUrl) ?: return false
+        val html = doc.html()
+        val pairs = Regex("""ShowPlayer\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)""")
+            .findAll(html)
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .distinct()
+            .toList()
+        Log.w("AiRouter", "ekino ShowPlayer pairs: ${pairs.size}")
+        var found = false
+        for ((pHost, pId) in pairs) {
+            val watchUrl = "${base.trimEnd('/')}/watch/f/$pHost/$pId"
+            val wDoc = getDoc(watchUrl, referer = movieUrl, timeoutMs = 8_000L) ?: continue
+            val wHtml = wDoc.html().replace("\\/", "/")
+            val targets = LinkedHashSet<String>()
+            wDoc.select("iframe[src], a[href*=http]").forEach { el ->
+                val raw = el.attr("src").ifBlank { el.attr("href") }.trim()
+                if (raw.startsWith("http") && !raw.contains("ekino.ws", true) && !raw.contains("google", true)) {
+                    targets.add(raw)
+                }
+            }
+            Regex("""(?:location\.href|window\.open)\s*\(?\s*['"](https?://[^'"]+)['"]""")
+                .findAll(wHtml)
+                .forEach { targets.add(it.groupValues[1]) }
+            for (t in targets) {
+                Log.w("AiRouter", "ekino target: $t")
+                try {
+                    loadExtractor(t, watchUrl, subtitleCallback, callback)
+                    found = true
+                } catch (_: Exception) { }
+            }
+        }
+        return found
     }
 
     private suspend fun resolveMaxVod(
