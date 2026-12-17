@@ -148,7 +148,7 @@ class AiRouterProvider(
                 a?.text()?.trim().orEmpty()
             )
             val firstGood = candidates.firstOrNull { !isJunkTitle(it) }.orEmpty()
-            val rawTitle = if (hostLabel.contains("iitv", true) && (firstGood.isBlank() || firstGood.startsWith("odcinek", true) || firstGood.matches(Regex("""(?i)^s\d+e\d+.*"""))
+            val rawTitle = if (hostLabel.contains("iitv", true) && (firstGood.isBlank() || firstGood.startsWith("odcinek", true) || firstGood.matches(Regex("""(?i)^s\d+e\d+.*""")))) {
                 val slug = slugToTitle(abs)
                 if (slug.isNotBlank() && !isJunkTitle(slug)) slug else firstGood.ifBlank { slug }
             } else {
