@@ -481,14 +481,25 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                             found = true
                         }
                     } else {
-                        val directMedia = Regex("""https?:\\?/\\?/[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
-                            .findAll(playHtml)
-                            .map { it.value.replace("\\/", "/") }
-                            .distinct()
+                        val finalOrigin = finalUrl.substringBefore("://") + "://" + finalUrl.substringAfter("://").substringBefore("/")
+                        val unescapedHtml = playHtml.replace("\\/", "/").replace("\\\"", "\"")
+                        val absMedia = Regex("""https?://[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
+                            .findAll(unescapedHtml)
+                            .map { it.value }
                             .toList()
+                        val relMedia = Regex("""["'](/[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?)["']""", RegexOption.IGNORE_CASE)
+                            .findAll(unescapedHtml)
+                            .map { finalOrigin + it.groupValues[1] }
+                            .toList()
+                        val directMedia = (absMedia + relMedia).distinct()
                         var emittedDirect = false
                         for (media in directMedia) {
-                            if (emitStream(media, label)) {
+                            Log.w("AiRouter", "maxvod directMedia: $media (ref=$finalOrigin/)")
+                            if (media.contains(".m3u8", true)) {
+                                M3u8Helper.generateM3u8(label, media, "$finalOrigin/").forEach(callback)
+                                emittedDirect = true
+                                found = true
+                            } else if (emitStream(media, label)) {
                                 emittedDirect = true
                                 found = true
                             }
