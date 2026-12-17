@@ -114,7 +114,11 @@ class AiRouterProvider(
             "filmy-top-20", "all-categories", "/chat", "/dir/", "/ranking/",
             "/abuse", "/faq", "/lost-password", "dodaj-linki", "{{"
         )
-        if (badSegments.any { path.contains(it) }) return true
+        val extraBad = listOf(
+            "dla-dzieci", "dladzieci", "listy", "rekomendacj", "nowosci", "nowości",
+            "top-filmy", "top-seriale", "ranking", "kontakt", "regulamin", "cookies"
+        )
+        if (badSegments.any { path.contains(it) } || extraBad.any { path == it || path.startsWith("$it/") }) return true
         val exactBad = setOf("movies", "movie", "filmy", "film", "series", "seriale", "serial", "4k", "hd")
         if (path in exactBad) return true
         return false
@@ -422,6 +426,7 @@ class AiRouterProvider(
                         if (els.isNotEmpty()) {
                             val parsed = parseSearchElements(els, cfg.base, cfg.host, prefixHost = true, queryTokens = queryTokens)
                             if (parsed.isNotEmpty()) {
+                                Log.w("AiRouter", "search hit ${cfg.host} [$t]: ${parsed.size}")
                                 siteHits.addAll(parsed)
                                 break
                             }
@@ -606,23 +611,38 @@ class AiRouterProvider(
             } catch (_: Exception) { }
         }
         if (host.contains("iitv", true)) {
-            val playerPaths = Regex("""data-href=['"]([^'"]*show-player[^'"]+)['"]""")
+            val playerPaths = Regex("""(?:data-href|href|src)=['"]([^'"]*(?:show-player|player|embed|watch|mirror)[^'"]*)['"]""", RegexOption.IGNORE_CASE)
                 .findAll(html)
                 .map { absUrl(base, it.groupValues[1]) }
+                .filter { !it.contains("iitv.info/epizod,", true) }
                 .distinct()
                 .toList()
+            Log.w("AiRouter", "iitv playerPaths (${playerPaths.size}) on $data")
             for (pUrl in playerPaths) {
                 if (!seenLinks.add(pUrl)) continue
                 val pDoc = getDoc(pUrl, referer = data, timeoutMs = 8_000L) ?: continue
-                pDoc.select("iframe[src], a[href*=http]").forEach { el ->
-                    val raw = el.attr("src").ifBlank { el.attr("href") }.trim()
-                    if (raw.startsWith("http") && !raw.contains("iitv.info", true) && !raw.contains("google", true)) {
+                pDoc.select("iframe[src], iframe[data-src], video source[src], a[href*=http]").forEach { el ->
+                    val raw = el.attr("src").ifBlank { el.attr("data-src") }.ifBlank { el.attr("href") }.trim()
+                    if (raw.startsWith("http") && !raw.contains("iitv.info", true) && !raw.contains("google", true) && !raw.contains("facebook", true)) {
                         try {
                             loadExtractor(raw, pUrl, subtitleCallback, callback)
                             added = true
                         } catch (_: Exception) { }
                     }
                 }
+                Regex("""https?://[^"'\s<>\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\]*)?""", RegexOption.IGNORE_CASE)
+                    .findAll(pDoc.html().replace("\/", "/"))
+                    .forEach { m ->
+                        val media = m.value
+                        if (seenLinks.add(media)) {
+                            if (media.contains(".m3u8", true)) {
+                                M3u8Helper.generateM3u8("[iitv.info]", media, pUrl).forEach(callback)
+                            } else {
+                                callback.invoke(newExtractorLink(name, "[iitv.info]", media, ExtractorLinkType.VIDEO) { this.referer = pUrl })
+                            }
+                            added = true
+                        }
+                    }
             }
         }
 
