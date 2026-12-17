@@ -268,9 +268,14 @@ class AiRouterProvider(
                         links = doc.select("article a[href], .post a[href], .item a[href], .movie-card a[href], .video-item a[href]")
                         parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
                     }
+                    if (parsed.isEmpty()) {
+                        links = doc.select("main a[href], #content a[href], .content a[href], a[href]")
+                        parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
+                    }
                     val cleaned = parsed
                         .sortedByDescending { !it.posterUrl.isNullOrBlank() }
                         .take(24)
+                    Log.w("AiRouter", "mainPage ${cfg.host}: raw=${links.size} parsed=${parsed.size} cleaned=${cleaned.size}")
                     if (cleaned.isNotEmpty()) cfg to cleaned else null
                 }
             }.awaitAll().filterNotNull()
