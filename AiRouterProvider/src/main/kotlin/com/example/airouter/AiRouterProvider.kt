@@ -315,15 +315,18 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                 newEpisode(abs) { this.name = txt.ifBlank { "Odcinek ${i + 1}" } }
             }
         }
+        val year = Regex("\\b(19|20)\\d{2}\\b").find("$title $url")?.value?.toIntOrNull()
         return if (eps.isEmpty()) {
             newMovieLoadResponse(title, url, TvType.Movie, url) {
                 this.posterUrl = poster
                 this.plot = plot
+                this.year = year
             }
         } else {
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, eps) {
                 this.posterUrl = poster
                 this.plot = plot
+                this.year = year
             }
         }
     }
@@ -348,24 +351,78 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             if (added) return true
         }
         val doc = getDoc(data) ?: return false
-        doc.select("video source[src]").forEach { s ->
+        val seenLinks = LinkedHashSet<String>()
+
+        fun tryDecodeBase64Url(raw: String): String? {
+            val v = raw.trim()
+            if (v.startsWith("http://") || v.startsWith("https://") || v.startsWith("//")) return v
+            return try {
+                val decoded = String(android.util.Base64.decode(v, android.util.Base64.DEFAULT))
+                val m = Regex("""https?://[^"'\s<>\\]+""").find(decoded)
+                m?.value
+            } catch (_: Exception) { null }
+        }
+
+        // 1) Bezpośrednie <video><source>
+        doc.select("video source[src], video[src]").forEach { s ->
             val rawSrc = s.attr("src").trim()
             if (rawSrc.isBlank()) return@forEach
             val file = absUrl(base, rawSrc)
+            if (!seenLinks.add(file)) return@forEach
             if (file.contains(".m3u8", true)) {
-                M3u8Helper.generateM3u8(name, file, data).forEach(callback)
+                M3u8Helper.generateM3u8("[$host]", file, data).forEach(callback)
             } else {
-                callback.invoke(newExtractorLink(name, name, file, ExtractorLinkType.VIDEO) { this.referer = data })
+                callback.invoke(newExtractorLink(name, "[$host]", file, ExtractorLinkType.VIDEO) { this.referer = data })
             }
             added = true
         }
-        doc.select("iframe[src]").forEach { ifr ->
-            val rawSrc = ifr.attr("src").trim()
-            if (rawSrc.isBlank()) return@forEach
-            val src = absUrl(base, rawSrc)
-            Log.w("AiRouter", "loadLinks iframe: $src")
+
+        // 2) Iframe oraz atrybuty data-iframe / data-src / data-url / data-embed (w tym Base64)
+        val candidateEmbeds = LinkedHashSet<String>()
+        doc.select("iframe[src], iframe[data-src]").forEach { ifr ->
+            val raw = ifr.attr("src").ifBlank { ifr.attr("data-src") }.trim()
+            if (raw.isNotBlank() && !raw.startsWith("about:")) candidateEmbeds.add(absUrl(base, raw))
+        }
+        val dataAttrs = listOf("data-iframe", "data-src", "data-url", "data-embed", "data-link", "data-player")
+        for (attr in dataAttrs) {
+            doc.select("[$attr]").forEach { el ->
+                val raw = el.attr(attr).trim()
+                if (raw.isBlank()) return@forEach
+                val decoded = tryDecodeBase64Url(raw)
+                if (!decoded.isNullOrBlank()) {
+                    candidateEmbeds.add(absUrl(base, decoded))
+                }
+            }
+        }
+
+        // 3) Bezpośrednie linki .m3u8/.mp4 i znane hosty wideo w surowym HTML
+        val html = doc.html().replace("\\/", "/")
+        Regex("""https?://[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
+            .findAll(html)
+            .forEach { m ->
+                val media = m.value
+                if (seenLinks.add(media)) {
+                    if (media.contains(".m3u8", true)) {
+                        M3u8Helper.generateM3u8("[$host]", media, data).forEach(callback)
+                    } else {
+                        callback.invoke(newExtractorLink(name, "[$host]", media, ExtractorLinkType.VIDEO) { this.referer = data })
+                    }
+                    added = true
+                }
+            }
+
+        Regex(
+            """https?://(?:www\.)?(?:voe\.|streamtape\.|filemoon\.|dood\.|d000d\.|vidoza\.|vidguard\.|mixdrop\.|upstream\.|luluvdo\.|vidneo\.|vtube\.|sbembed\.|uqload\.)[^"'\s<>\\]+""",
+            RegexOption.IGNORE_CASE
+        ).findAll(html).forEach { m ->
+            candidateEmbeds.add(m.value)
+        }
+
+        for (embed in candidateEmbeds) {
+            if (!seenLinks.add(embed)) continue
+            Log.w("AiRouter", "loadLinks embed: $embed")
             try {
-                loadExtractor(src, data, subtitleCallback, callback)
+                loadExtractor(embed, data, subtitleCallback, callback)
                 added = true
             } catch (_: Exception) { }
         }

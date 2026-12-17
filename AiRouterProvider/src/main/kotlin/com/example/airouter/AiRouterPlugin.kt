@@ -28,22 +28,48 @@ class AiRouterPlugin : Plugin() {
         openSettings = { ctx -> showSettingsDialog(ctx) }
     }
 
+    private val defaultSites = listOf(
+        "maxvod.tv",
+        "openclip.info",
+        "filman.cc",
+        "ekino.ws",
+        "obejrzyj.to",
+        "cda-hd.cc",
+        "zaluknij.cc",
+        "iitv.info",
+        "virpe.cc",
+        "filmyonline.cc",
+        "telekino.top",
+        "bajeczki24.pl",
+        "bajeczki.tv",
+        "seriale.vip",
+        "vider.info"
+    )
+
+    private fun cleanSite(raw: String): String {
+        val s = raw.trim().substringBefore("](").substringBefore("?").trimEnd('/')
+        if (s.isBlank()) return ""
+        return s.substringAfter("://").substringBefore("/").lowercase()
+    }
+
     private fun loadConfigs(prefs: android.content.SharedPreferences): List<SiteConfig> {
         val json = prefs.getString("configs", "[]") ?: "[]"
-        return try {
+        val map = LinkedHashMap<String, SiteConfig>()
+        defaultSites.forEach { d -> map[d] = SiteConfig(d) }
+        try {
             val arr = JSONArray(json)
-            (0 until arr.length()).map { i ->
+            for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                SiteConfig(
-                    site = o.optString("site"),
-                    user = o.optString("user"),
-                    pass = o.optString("pass"),
-                    cookie = o.optString("cookie")
-                )
+                val host = cleanSite(o.optString("site"))
+                if (host.isBlank()) continue
+                val existing = map[host]
+                val user = o.optString("user").ifBlank { existing?.user.orEmpty() }
+                val pass = o.optString("pass").ifBlank { existing?.pass.orEmpty() }
+                val cookie = o.optString("cookie").ifBlank { existing?.cookie.orEmpty() }
+                map[host] = SiteConfig(host, user, pass, cookie)
             }
-        } catch (_: Exception) {
-            emptyList()
-        }
+        } catch (_: Exception) { }
+        return map.values.toList()
     }
 
     private fun saveConfigs(prefs: android.content.SharedPreferences, configs: List<SiteConfig>) {
