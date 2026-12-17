@@ -611,12 +611,16 @@ class AiRouterProvider(
                 htmlLower.contains("attention required") ||
                 htmlLower.contains("cf-browser-verification") ||
                 htmlLower.contains("challenge-platform")
+            val hasExplicitLoginWall = htmlLower.contains("wymagane logowanie") ||
+                htmlLower.contains("zaloguj się, aby") ||
+                htmlLower.contains("zaloguj sie, aby") ||
+                htmlLower.contains("konto premium")
             return when {
                 isCf -> "Odblokuj Cloudflare (WebView w ustawieniach)"
-                !hasCookie && (htmlLower.contains("zaloguj") || htmlLower.contains("login") || htmlLower.contains("wyloguj") || htmlLower.contains("cookie")) ->
-                    "Odśwież ciasteczka w ustawieniach"
-                hasCookie -> "Odśwież ciasteczka / brak treści"
-                else -> "Brak dostępu lub brak treści"
+                hasExplicitLoginWall && !hasCookie -> "Wymagane logowanie lub ciasteczka (WebView)"
+                htmlLower.isBlank() || htmlLower.length < 400 ->
+                    if (hasCookie) "Odśwież ciasteczka lub brak treści" else "Brak dostępu lub pusta odpowiedź"
+                else -> "Brak dopasowanych pozycji (inny układ strony)"
             }
         }
 
