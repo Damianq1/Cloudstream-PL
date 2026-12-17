@@ -1,5 +1,4 @@
 package com.example.airouter
-
 import android.app.AlertDialog
 import android.content.Context
 import android.view.WindowManager
@@ -21,7 +20,6 @@ import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import org.json.JSONArray
 import org.json.JSONObject
-
 @CloudstreamPlugin
 class AiRouterPlugin : Plugin() {
     override fun load(context: Context) {
@@ -32,7 +30,6 @@ class AiRouterPlugin : Plugin() {
         registerMainAPI(AiRouterProvider(configs, groupByCategory, sortMode))
         openSettings = { ctx -> showSettingsDialog(ctx) }
     }
-
     private val defaultSites = listOf(
         "maxvod.tv",
         "openclip.info",
@@ -50,13 +47,11 @@ class AiRouterPlugin : Plugin() {
         "seriale.vip",
         "vider.info"
     )
-
     private fun cleanSite(raw: String): String {
         val s = raw.trim().substringBefore("](").substringBefore("?").trimEnd('/')
         if (s.isBlank()) return ""
         return s.substringAfter("://").substringBefore("/").lowercase()
     }
-
     private fun loadConfigs(prefs: android.content.SharedPreferences): List<SiteConfig> {
         val json = prefs.getString("configs", "[]") ?: "[]"
         val map = LinkedHashMap<String, SiteConfig>()
@@ -76,7 +71,6 @@ class AiRouterPlugin : Plugin() {
         } catch (_: Exception) { }
         return map.values.toList()
     }
-
     private fun saveConfigs(prefs: android.content.SharedPreferences, configs: List<SiteConfig>) {
         val arr = JSONArray()
         configs.forEach { c ->
@@ -89,7 +83,6 @@ class AiRouterPlugin : Plugin() {
         }
         prefs.edit().putString("configs", arr.toString()).apply()
     }
-
     private fun showSettingsDialog(context: Context) {
         val prefs = context.getSharedPreferences("airouter_prefs", Context.MODE_PRIVATE)
         val configs = loadConfigs(prefs).toMutableList()
@@ -113,7 +106,6 @@ class AiRouterPlugin : Plugin() {
             setHorizontallyScrolling(false)
             isVerticalScrollBarEnabled = true
         }
-
         layout.addView(etSite)
         layout.addView(btnAdd)
         layout.addView(spinner)
@@ -122,7 +114,6 @@ class AiRouterPlugin : Plugin() {
         layout.addView(cbClearPass)
         layout.addView(btnLogin)
         layout.addView(etCookie)
-
         fun refreshSpinner() {
             val names = configs.map { it.site }
             spinner.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, names).apply {
@@ -131,7 +122,6 @@ class AiRouterPlugin : Plugin() {
             val sel = configs.indexOfFirst { it.user.isNotBlank() || it.cookie.isNotBlank() }
             if (sel >= 0) spinner.setSelection(sel)
         }
-
         fun fillFields() {
             val pos = spinner.selectedItemPosition
             if (pos in configs.indices) {
@@ -140,18 +130,14 @@ class AiRouterPlugin : Plugin() {
                 etCookie.setText(configs[pos].cookie)
             }
         }
-
         refreshSpinner()
         fillFields()
-
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
                 fillFields()
             }
-
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-
         btnAdd.setOnClickListener {
             val newSites = etSite.text.toString().split(";").map { it.trim() }.filter { it.isNotBlank() }
             var addedCount = 0
@@ -167,7 +153,6 @@ class AiRouterPlugin : Plugin() {
             fillFields()
             Toast.makeText(context, "Dodano $addedCount stron", Toast.LENGTH_SHORT).show()
         }
-
         btnLogin.setOnClickListener {
             val pos = spinner.selectedItemPosition
             if (pos !in configs.indices) return@setOnClickListener
@@ -175,7 +160,6 @@ class AiRouterPlugin : Plugin() {
             val currentUser = etUser.text.toString().trim()
             val currentPass = etPass.text.toString().trim()
             val loginUrl = cfg.base + "/"
-
             val webView = WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
@@ -186,7 +170,6 @@ class AiRouterPlugin : Plugin() {
             val cookieManager = CookieManager.getInstance()
             cookieManager.setAcceptCookie(true)
             cookieManager.setAcceptThirdPartyCookies(webView, true)
-
             val blockedWebHosts = setOf(
                 "doubleclick.net", "googlesyndication.com", "googletagmanager.com", "google-analytics.com",
                 "adservice.google.com", "facebook.com", "m.facebook.com", "l.facebook.com",
@@ -196,7 +179,6 @@ class AiRouterPlugin : Plugin() {
             )
             val blockedWebTokens = listOf("popunder", "clickadu", "propeller", "exoclick", "juicyads", "mgid", "sharer.php")
             val emptyResp = WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
-
             webView.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     val reqUrl = request?.url?.toString()?.lowercase().orEmpty()
@@ -210,7 +192,6 @@ class AiRouterPlugin : Plugin() {
                     }
                     return null
                 }
-
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (url == null) return
                     if (false && (currentUser.isNotBlank() || currentPass.isNotBlank())) {
@@ -243,10 +224,9 @@ class AiRouterPlugin : Plugin() {
                                         }
                                     });
                                 })();
-                            })();
                         """.trimIndent()
                         view?.evaluateJavascript(js, null)
-                    if (url.isNotBlank()) {
+                      } else if (url.isNotBlank()) {
                         cookieManager.flush()
                         val cookies = cookieManager.getCookie(url) ?: cookieManager.getCookie(cfg.base) ?: ""
                         if (cookies.isNotBlank()) {
@@ -258,7 +238,6 @@ class AiRouterPlugin : Plugin() {
                 }
             }
             webView.loadUrl(loginUrl)
-
             val webDialog = AlertDialog.Builder(context)
                 .setTitle("Zaloguj się na ${cfg.site}")
                 .setView(webView)
@@ -274,7 +253,6 @@ class AiRouterPlugin : Plugin() {
                 }
                 .setNegativeButton("Anuluj") { _, _ -> webView.destroy() }
                 .create()
-
             webDialog.show()
             webDialog.window?.clearFlags(
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -282,7 +260,6 @@ class AiRouterPlugin : Plugin() {
             )
             webDialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         }
-
         val cbGroupByCategory = CheckBox(context).apply {
             text = "Grupuj we wspólne kategorie (odznacz = osobne źródła)"
             isChecked = prefs.getBoolean("group_by_category", true)
@@ -365,7 +342,6 @@ class AiRouterPlugin : Plugin() {
         layout.addView(spSort)
         layout.addView(btnCheckHealth)
         layout.addView(tvHealthStatus)
-
         val scrollView = android.widget.ScrollView(context).apply {
             isFillViewport = true
             addView(layout)
@@ -376,7 +352,6 @@ class AiRouterPlugin : Plugin() {
             .setPositiveButton("Zapisz", null)
             .setNegativeButton("Anuluj", null)
             .create()
-
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val pos = spinner.selectedItemPosition
