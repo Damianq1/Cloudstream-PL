@@ -309,9 +309,10 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         val plot = doc.selectFirst(".description, .plot, [itemprop=description], p")?.text()?.trim()
         val eps = doc.select("a[href*=odcinek], a[href*=episode], a[href*=sezon]").mapIndexedNotNull { i, el ->
             val u = el.attr("href").trim()
-            if (u.isBlank()) null else {
+            val txt = el.text().trim()
+            if (u.isBlank() || txt.contains("dodaj", true) || u.contains("dodaj", true) || u.contains("add", true)) null else {
                 val abs = absUrl(base, u)
-                newEpisode(abs) { this.name = el.text().trim().ifBlank { "Odcinek ${i + 1}" } }
+                newEpisode(abs) { this.name = txt.ifBlank { "Odcinek ${i + 1}" } }
             }
         }
         return if (eps.isEmpty()) {
@@ -462,18 +463,40 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                         found = true
                         continue
                     }
-                    val playHtml = app.get(playUrl, referer = playerUrl, headers = h, interceptor = interceptor).text
+                    val playResp = app.get(playUrl, referer = playerUrl, headers = h, interceptor = interceptor)
+                    val finalUrl = playResp.url
+                    val playHtml = playResp.text
+                    Log.w("AiRouter", "maxvod finalUrl: $finalUrl")
                     val refreshMatch = Regex(
                         "<meta[^>]+http-equiv=['\"]refresh['\"][^>]+content=['\"][^'\"]*url=['\"]?([^'\"\\s>]+)",
                         RegexOption.IGNORE_CASE
                     ).find(playHtml)
-                    val stream = refreshMatch?.groupValues?.get(1)?.trim().orEmpty()
-                    if (stream.isNotBlank()) {
-                        Log.w("AiRouter", "maxvod refresh stream: $stream")
-                        if (emitStream(stream, label)) found = true
+                    val refreshUrl = refreshMatch?.groupValues?.get(1)?.trim().orEmpty()
+                    if (refreshUrl.isNotBlank()) {
+                        Log.w("AiRouter", "maxvod refresh stream: $refreshUrl")
+                        if (emitStream(refreshUrl, label)) {
+                            found = true
+                        } else {
+                            loadExtractor(refreshUrl, finalUrl, subtitleCallback, callback)
+                            found = true
+                        }
                     } else {
-                        loadExtractor(playUrl, playerUrl, subtitleCallback, callback)
-                        found = true
+                        val directMedia = Regex("""https?:\\?/\\?/[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
+                            .findAll(playHtml)
+                            .map { it.value.replace("\\/", "/") }
+                            .distinct()
+                            .toList()
+                        var emittedDirect = false
+                        for (media in directMedia) {
+                            if (emitStream(media, label)) {
+                                emittedDirect = true
+                                found = true
+                            }
+                        }
+                        if (!emittedDirect) {
+                            loadExtractor(finalUrl, playerUrl, subtitleCallback, callback)
+                            found = true
+                        }
                     }
                 }
             } catch (e: Exception) {
