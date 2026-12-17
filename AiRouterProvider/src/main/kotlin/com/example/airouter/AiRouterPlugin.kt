@@ -248,6 +248,38 @@ class AiRouterPlugin : Plugin() {
                                 })();
                         """.trimIndent()
                         view?.evaluateJavascript(js, null)
+                        view?.evaluateJavascript("""(function() {
+                                    function nukeAds() {
+                                        document.querySelectorAll('div, section, aside, iframe, ins, amp-ad').forEach(function(el) {
+                                            var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                                            var pos = st ? st.position : '';
+                                            var zi = st ? parseInt(st.zIndex || '0', 10) : 0;
+                                            var r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+                                            var txt = (el.innerText || '').toLowerCase();
+                                            var keepAuth = txt.indexOf('cloudflare') !== -1 ||
+                                                txt.indexOf('hasło') !== -1 ||
+                                                txt.indexOf('login') !== -1 ||
+                                                txt.indexOf('zaloguj') !== -1 ||
+                                                el.querySelector('input[type="password"]') !== null;
+                                            var badText = txt.indexOf('odpisz') !== -1 ||
+                                                txt.indexOf('wyciągnąć z domu') !== -1 ||
+                                                txt.indexOf('wyciagnac z domu') !== -1 ||
+                                                txt.indexOf('is typing') !== -1 ||
+                                                txt.indexOf('join me') !== -1 ||
+                                                txt.indexOf('ominąć reklamy') !== -1 ||
+                                                txt.indexOf('ominac reklamy') !== -1 ||
+                                                txt.indexOf('wypłacalne kasyna') !== -1 ||
+                                                txt.indexOf('wyplacalne kasyna') !== -1;
+                                            if (!keepAuth && (badText || zi >= 50 || ((pos === 'fixed' || pos === 'sticky') && r.width > 100 && r.height > 30))) {
+                                                el.remove();
+                                            }
+                                        });
+                                    }
+                                    nukeAds();
+                                    setTimeout(nukeAds, 800);
+                                    setTimeout(nukeAds, 2000);
+                                    setTimeout(nukeAds, 4000);
+                                })();""".trimIndent(), null)
                       } else if (url.isNotBlank()) {
                         cookieManager.flush()
                         val cookies = cookieManager.getCookie(url) ?: cookieManager.getCookie(cfg.base) ?: ""
