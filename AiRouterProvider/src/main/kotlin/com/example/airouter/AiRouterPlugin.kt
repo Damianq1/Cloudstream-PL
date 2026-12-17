@@ -166,8 +166,9 @@ class AiRouterPlugin : Plugin() {
                                     el.dispatchEvent(new Event('input', { bubbles: true }));
                                     el.dispatchEvent(new Event('change', { bubbles: true }));
                                 }
-                                var u = document.querySelector('input[type="email"], input[name*="email"], input[name*="user"], input[name*="login"], input[type="text"]');
                                 var p = document.querySelector('input[type="password"]');
+                                var form = p ? (p.closest('form') || document) : document;
+                                var u = form.querySelector('input[type="email"], input[name*="email"], input[name*="user"], input[name*="login"], input[type="text"], input:not([type="password"]):not([type="hidden"]):not([type="checkbox"]):not([type="submit"])');
                                 setVal(u, $jsUser);
                                 setVal(p, $jsPass);
                             })();
