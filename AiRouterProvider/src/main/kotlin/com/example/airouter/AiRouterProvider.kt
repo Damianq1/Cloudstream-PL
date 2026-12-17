@@ -89,8 +89,9 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         if (path.isBlank()) return true
         val badSegments = listOf(
             "category/", "kategoria/", "kategorie/", "genre/", "gatunek/", "tag/",
-            "request-film", "login", "register", "regulamin", "kontakt", "polityka",
-            "page/", "strona/", "rok/", "year/", "quality=", "sort="
+            "/cat/", "sort:", "quality:", "request-film", "login", "register",
+            "regulamin", "kontakt", "polityka", "page/", "strona/", "rok/", "year/",
+            "quality=", "sort="
         )
         if (badSegments.any { path.contains(it) }) return true
         val exactBad = setOf("movies", "movie", "filmy", "film", "series", "seriale", "serial", "4k", "hd")
@@ -358,6 +359,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             if (v.startsWith("http://") || v.startsWith("https://") || v.startsWith("//")) return v
             return try {
                 val decoded = String(android.util.Base64.decode(v, android.util.Base64.DEFAULT))
+                    .replace("\\/", "/")
                 val m = Regex("""https?://[^"'\s<>\\]+""").find(decoded)
                 m?.value
             } catch (_: Exception) { null }
