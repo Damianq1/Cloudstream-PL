@@ -92,7 +92,9 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
             "/cat/", "sort:", "quality:", "request-film", "login", "register",
             "regulamin", "kontakt", "polityka", "page/", "strona/", "rok/", "year/",
             "quality=", "sort=", "feed/", "comments/", "dodaj-wideo", "index/",
-            "movie/add", "wp-content/", "wp-json/"
+            "movie/add", "wp-content/", "wp-json/", "cdn-cgi/",
+            "filmy-top-20", "all-categories", "/chat", "/dir/", "/ranking/",
+            "/abuse", "/faq", "/lost-password", "dodaj-linki", "{{"
         )
         if (badSegments.any { path.contains(it) }) return true
         val exactBad = setOf("movies", "movie", "filmy", "film", "series", "seriale", "serial", "4k", "hd")
@@ -236,7 +238,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                 async {
                     if (isSiteDead(cfg)) return@async null
                     val doc = getDoc(cfg.base + "/", timeoutMs = 10_000L) ?: return@async null
-                    var links = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]")
+                    var links = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/filmy/], a[href*=/vid/], a[href*=/series/], a[href*=/serial], a[href*=epizod,], a[href*=seriale-online-]")
                     var parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
                     if (parsed.isEmpty()) {
                         links = doc.select("article a[href], .post a[href], .item a[href], .movie-card a[href], .video-item a[href]")
@@ -317,7 +319,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
         val eps = doc.select("a[href*=odcinek], a[href*=episode], a[href*=sezon]").mapIndexedNotNull { i, el ->
             val u = el.attr("href").trim()
             val txt = el.text().trim()
-            if (u.isBlank() || txt.contains("dodaj", true) || u.contains("dodaj", true) || u.contains("add", true)) null else {
+            if (u.isBlank() || txt.contains("dodaj", true) || u.contains("dodaj", true) || u.contains("add", true) || txt.contains("nowe odcinki", true) || u.contains("nowe-odcinki", true)) null else {
                 val abs = absUrl(base, u)
                 newEpisode(abs) { this.name = txt.ifBlank { "Odcinek ${i + 1}" } }
             }
@@ -442,6 +444,44 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                 added = true
             } catch (_: Exception) { }
         }
+        if (host.contains("iitv", true)) {
+            val playerPaths = Regex("""data-href=['"]([^'"]*show-player[^'"]+)['"]""")
+                .findAll(html)
+                .map { absUrl(base, it.groupValues[1]) }
+                .distinct()
+                .toList()
+            for (pUrl in playerPaths) {
+                if (!seenLinks.add(pUrl)) continue
+                val pDoc = getDoc(pUrl, referer = data, timeoutMs = 8_000L) ?: continue
+                pDoc.select("iframe[src], a[href*=http]").forEach { el ->
+                    val raw = el.attr("src").ifBlank { el.attr("href") }.trim()
+                    if (raw.startsWith("http") && !raw.contains("iitv.info", true) && !raw.contains("google", true)) {
+                        try {
+                            loadExtractor(raw, pUrl, subtitleCallback, callback)
+                            added = true
+                        } catch (_: Exception) { }
+                    }
+                }
+            }
+        }
+
+        if (host.contains("vider", true)) {
+            Regex("""[?&]file=(https?://[^&"'\s<>]+)""", RegexOption.IGNORE_CASE)
+                .findAll(html)
+                .map { it.groupValues[1] }
+                .distinct()
+                .forEach { fileUrl ->
+                    if (seenLinks.add(fileUrl)) {
+                        if (fileUrl.contains(".m3u8", true)) {
+                            M3u8Helper.generateM3u8("[$host]", fileUrl, data).forEach(callback)
+                        } else {
+                            callback.invoke(newExtractorLink(name, "[$host]", fileUrl, ExtractorLinkType.VIDEO) { this.referer = data })
+                        }
+                        added = true
+                    }
+                }
+        }
+
         return added
     }
 
