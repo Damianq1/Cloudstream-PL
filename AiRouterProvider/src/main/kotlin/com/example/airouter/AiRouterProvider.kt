@@ -242,6 +242,7 @@ class AiRouterProvider(private val configs: List<SiteConfig>) : MainAPI() {
                         links = doc.select("article a[href], .post a[href], .item a[href], .movie-card a[href], .video-item a[href]")
                         parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
                     }
+                    parsed = parsed
                         .sortedByDescending { !it.posterUrl.isNullOrBlank() }
                         .take(24)
                     if (parsed.isNotEmpty()) HomePageList(cfg.host, parsed) else null
