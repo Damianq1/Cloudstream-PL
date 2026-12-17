@@ -35,7 +35,8 @@ data class SiteConfig(
 
 class AiRouterProvider(
     private val configs: List<SiteConfig>,
-    private val groupByCategory: Boolean = true
+    private val groupByCategory: Boolean = true,
+    private val sortMode: String = "default"
 ) : MainAPI() {
     override var name = "AiRouter"
     override var lang = "pl"
@@ -185,8 +186,17 @@ class AiRouterProvider(
     }
 
     private fun slugToTitle(url: String): String {
-        return url.substringAfterLast("/")
-            .substringBefore("?")
+        val rawPart = url.substringAfterLast("/").substringBefore("?").substringBeforeLast(".html")
+        if (rawPart.startsWith("epizod,", true)) {
+            val parts = rawPart.split(",")
+            val showSlug = parts.getOrNull(1)?.replace("-", " ")?.trim().orEmpty()
+            val epCode = parts.getOrNull(2)?.uppercase()?.trim().orEmpty()
+            val showTitle = showSlug.split(" ").filter { it.isNotBlank() }.joinToString(" ") { w ->
+                w.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
+            return listOfNotNull(showTitle.ifBlank { null }, epCode.ifBlank { null }).joinToString(" ")
+        }
+        return rawPart
             .replace("-", " ")
             .replace("_", " ")
             .trim()
@@ -290,10 +300,16 @@ class AiRouterProvider(
             }
         }
 
+        fun applySort(items: List<SearchResponse>): List<SearchResponse> =
+            if (sortMode == "name") items.sortedBy { it.name.lowercase() } else items
+
         val lists: List<HomePageList> = if (groupByCategory && grouped.isNotEmpty()) {
-            grouped.mapNotNull { (cat, items) -> if (items.isNotEmpty()) HomePageList(cat, items) else null }
+            grouped.mapNotNull { (cat, items) ->
+                val sorted = applySort(items)
+                if (sorted.isNotEmpty()) HomePageList(cat, sorted) else null
+            }
         } else {
-            perSite.map { (cfg, items) -> HomePageList(cfg.host, items) }
+            perSite.map { (cfg, items) -> HomePageList(cfg.host, applySort(items)) }
         }
 
         return newHomePageResponse(lists)

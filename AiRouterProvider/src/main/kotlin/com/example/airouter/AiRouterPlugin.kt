@@ -25,7 +25,8 @@ class AiRouterPlugin : Plugin() {
         val prefs = context.getSharedPreferences("airouter_prefs", Context.MODE_PRIVATE)
         val configs = loadConfigs(prefs)
         val groupByCategory = prefs.getBoolean("group_by_category", true)
-        registerMainAPI(AiRouterProvider(configs, groupByCategory))
+        val sortMode = prefs.getString("sort_mode", "default") ?: "default"
+        registerMainAPI(AiRouterProvider(configs, groupByCategory, sortMode))
         openSettings = { ctx -> showSettingsDialog(ctx) }
     }
 
@@ -103,7 +104,12 @@ class AiRouterPlugin : Plugin() {
             isChecked = true
         }
         val btnLogin = Button(context).apply { text = "Zaloguj w WebView" }
-        val etCookie = EditText(context).apply { hint = "Cookie (auto po logowaniu)" }
+        val etCookie = EditText(context).apply {
+            hint = "Cookie (auto po logowaniu)"
+            maxLines = 3
+            setHorizontallyScrolling(false)
+            isVerticalScrollBarEnabled = true
+        }
 
         layout.addView(etSite)
         layout.addView(btnAdd)
@@ -287,9 +293,70 @@ class AiRouterPlugin : Plugin() {
         layout.addView(btnCheckHealth)
         layout.addView(tvHealthStatus)
 
+        val cbGroupByCategory = CheckBox(context).apply {
+            text = "Grupuj we wspólne kategorie (odznacz = osobne źródła)"
+            isChecked = prefs.getBoolean("group_by_category", true)
+        }
+        val sortLabels = listOf("Domyślnie (kolejność strony)", "Alfabetycznie (A-Z)")
+        val sortKeys = listOf("default", "name")
+        val spSort = Spinner(context).apply {
+            adapter = android.widget.ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, sortLabels)
+            val savedKey = prefs.getString("sort_mode", "default") ?: "default"
+            val idx = sortKeys.indexOf(savedKey).takeIf { it >= 0 } ?: 0
+            setSelection(idx)
+        }
+        val tvHealthStatus = android.widget.TextView(context).apply {
+            text = "Samokontrola źródeł: nie sprawdzano"
+            setPadding(0, 12, 0, 8)
+        }
+        val btnCheckHealth = Button(context).apply {
+            text = "Sprawdź źródła"
+            setOnClickListener {
+                tvHealthStatus.text = "Sprawdzanie ${configs.size} źródeł..."
+                Thread {
+                    val okList = mutableListOf<String>()
+                    val failList = mutableListOf<String>()
+                    for (c in configs) {
+                        val target = if (c.site.startsWith("http")) c.site.trimEnd('/') + "/" else "https://${c.site.trimEnd('/')}/"
+                        val reachable = try {
+                            val req = okhttp3.Request.Builder()
+                                .url(target)
+                                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
+                                .build()
+                            val client = okhttp3.OkHttpClient.Builder()
+                                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                                .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                                .followRedirects(true)
+                                .build()
+                            client.newCall(req).execute().use { resp ->
+                                val body = resp.body?.string()?.trim().orEmpty()
+                                resp.isSuccessful && body.length >= 40
+                            }
+                        } catch (_: Exception) {
+                            false
+                        }
+                        val label = c.site.substringAfter("://").substringBefore("/")
+                        if (reachable) okList.add(label) else failList.add(label)
+                    }
+                    tvHealthStatus.post {
+                        tvHealthStatus.text = "Działają (${okList.size}): ${okList.joinToString(", ").ifBlank { "brak" }}\n" +
+                            "Problemy (${failList.size}): ${failList.joinToString(", ").ifBlank { "brak" }}"
+                    }
+                }.start()
+            }
+        }
+        layout.addView(cbGroupByCategory)
+        layout.addView(spSort)
+        layout.addView(btnCheckHealth)
+        layout.addView(tvHealthStatus)
+
+        val scrollView = android.widget.ScrollView(context).apply {
+            isFillViewport = true
+            addView(layout)
+        }
         val dialog = AlertDialog.Builder(context)
             .setTitle("AiRouter - Ustawienia")
-            .setView(layout)
+            .setView(scrollView)
             .setPositiveButton("Zapisz", null)
             .setNegativeButton("Anuluj", null)
             .create()
@@ -311,10 +378,14 @@ class AiRouterPlugin : Plugin() {
                     )
                 }
                 val selectedGroupByCategory = cbGroupByCategory.isChecked
-                prefs.edit().putBoolean("group_by_category", selectedGroupByCategory).apply()
+                val selectedSort = sortKeys.getOrElse(spSort.selectedItemPosition) { "default" }
+                prefs.edit()
+                    .putBoolean("group_by_category", selectedGroupByCategory)
+                    .putString("sort_mode", selectedSort)
+                    .apply()
                 saveConfigs(prefs, configs)
-                registerMainAPI(AiRouterProvider(configs, selectedGroupByCategory))
-                Toast.makeText(context, "Zapisano ${configs.size} stron", Toast.LENGTH_SHORT).show()
+                registerMainAPI(AiRouterProvider(configs, selectedGroupByCategory, selectedSort))
+                Toast.makeText(context, "Zapisano — odśwież ekran główny, aby zobaczyć zmiany", Toast.LENGTH_LONG).show()
                 dialog.dismiss()
             }
         }
