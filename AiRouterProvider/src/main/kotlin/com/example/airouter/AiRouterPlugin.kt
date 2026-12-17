@@ -5,7 +5,10 @@ import android.content.Context
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebView
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -184,7 +187,30 @@ class AiRouterPlugin : Plugin() {
             cookieManager.setAcceptCookie(true)
             cookieManager.setAcceptThirdPartyCookies(webView, true)
 
+            val blockedWebHosts = setOf(
+                "doubleclick.net", "googlesyndication.com", "googletagmanager.com", "google-analytics.com",
+                "adservice.google.com", "facebook.com", "m.facebook.com", "l.facebook.com",
+                "twitter.com", "x.com", "instagram.com", "tiktok.com", "t.me", "telegram.me",
+                "bit.ly", "tinyurl.com", "adf.ly", "ouo.io", "linkvertise.com",
+                "clickadu.com", "propellerads.com", "exoclick.com", "juicyads.com", "mgid.com"
+            )
+            val blockedWebTokens = listOf("popunder", "clickadu", "propeller", "exoclick", "juicyads", "mgid", "sharer.php")
+            val emptyResp = WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+
             webView.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    val reqUrl = request?.url?.toString()?.lowercase().orEmpty()
+                    if (reqUrl.isBlank()) return null
+                    val reqHost = reqUrl.substringAfter("://").substringBefore("/").substringBefore(":").removePrefix("www.")
+                    if (reqHost in blockedWebHosts || blockedWebHosts.any { reqHost.endsWith(".$it") }) {
+                        return emptyResp
+                    }
+                    if (blockedWebTokens.any { reqUrl.contains(it) }) {
+                        return emptyResp
+                    }
+                    return null
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (url == null) return
                     if (url.contains("/login", true) && (currentUser.isNotBlank() || currentPass.isNotBlank())) {
@@ -205,6 +231,18 @@ class AiRouterPlugin : Plugin() {
                                     setVal(u, $jsUser);
                                     setVal(p, $jsPass);
                                 });
+                            (function() {
+                                    document.querySelectorAll('div, section, aside, iframe').forEach(function(el) {
+                                        var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                                        var zi = st ? parseInt(st.zIndex || '0', 10) : 0;
+                                        var txt = (el.innerText || '').toLowerCase();
+                                        if (zi > 900 || txt.indexOf('odpisz') !== -1 || txt.indexOf('wyciągnąć z domu') !== -1 || txt.indexOf('wyciagnac z domu') !== -1) {
+                                            if (txt.indexOf('cloudflare') === -1 && txt.indexOf('hasło') === -1 && txt.indexOf('login') === -1) {
+                                                el.remove();
+                                            }
+                                        }
+                                    });
+                                })();
                             })();
                         """.trimIndent()
                         view?.evaluateJavascript(js, null)
