@@ -365,20 +365,7 @@ class AiRouterPlugin : Plugin() {
                                     val low = body.lowercase()
                                     val isCf = low.contains("cdn-cgi") || low.contains("just a moment") ||
                                         low.contains("challenge-platform") || low.contains("cf-browser-verification")
-                                    val hasCookieSent = c.cookie.isNotBlank()
-                                    val pathLower = resp.request.url.encodedPath.lowercase()
-                                    val loginRedirect = pathLower.contains("login") ||
-                                        pathLower.contains("zaloguj") ||
-                                        pathLower.contains("auth")
-                                    val explicitCookieWall = low.contains("cookies are required") ||
-                                        low.contains("enable cookies") ||
-                                        low.contains("wymagane ciasteczka") ||
-                                        low.contains("włącz cookies") ||
-                                        low.contains("wlacz cookies") ||
-                                        low.contains("zaloguj się, aby") ||
-                                        low.contains("zaloguj sie, aby")
-                                    val needsCookie = isCf || resp.code == 401 || resp.code == 403 ||
-                                        (!hasCookieSent && (loginRedirect || explicitCookieWall))
+                                    val needsCookie = (isCf && body.trim().length < 2500) || resp.code == 401 || resp.code == 403
                                     if (resp.isSuccessful && body.trim().length >= 80 && !isCf) {
                                         status = "ok"
                                     } else if (needsCookie && status != "ok") {

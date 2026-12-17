@@ -628,19 +628,11 @@ class AiRouterProvider(
             ordered.map { cfg ->
                 async {
                     if (isSiteDead(cfg)) {
-                        val deadMsg = "Źródło niedostępne lub zablokowane (DNS/sieć)"
-                        siteNotices[cfg.host] = deadMsg
-                        return@async cfg to listOf(noticeItem(cfg, "${cfg.host}: $deadMsg"))
+                        return@async cfg to emptyList<SearchResponse>()
                     }
                     val doc = getDoc(cfg.base + "/", timeoutMs = 10_000L)
                     if (doc == null) {
-                        val msg = if (cfg.cookie.isBlank()) {
-                            "Brak odpowiedzi serwera lub timeout (sprawdź logi)"
-                        } else {
-                            "Brak odpowiedzi serwera lub wygasła sesja"
-                        }
-                        siteNotices[cfg.host] = msg
-                        return@async cfg to listOf(noticeItem(cfg, "${cfg.host}: $msg"))
+                        return@async cfg to emptyList<SearchResponse>()
                     }
                     var links = doc.select("a[href*=/movie/], a[href*=/film/], a[href*=/filmy/], a[href*=/vid/], a[href*=/series/], a[href*=/serial], a[href*=epizod,], a[href*=seriale-online-]")
                     var parsed = parseSearchElements(links, cfg.base, cfg.host, prefixHost = false)
@@ -682,14 +674,7 @@ class AiRouterProvider(
                     if (cleaned.isNotEmpty()) {
                         cfg to cleaned
                     } else {
-                        val htmlLower = doc.html().lowercase()
-                        val reason = if (isForbidden403Hint(htmlLower) && cfg.cookie.isBlank()) {
-                            "Odblokuj Cloudflare (WebView w ustawieniach)"
-                        } else {
-                            detectBlockReason(htmlLower, cfg.cookie.isNotBlank())
-                        }
-                        siteNotices[cfg.host] = reason
-                        cfg to listOf(noticeItem(cfg, "${cfg.host}: $reason"))
+                        cfg to emptyList<SearchResponse>()
                     }
                 }
             }.awaitAll().filterNotNull()
