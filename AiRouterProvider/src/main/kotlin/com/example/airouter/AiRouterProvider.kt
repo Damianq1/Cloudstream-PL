@@ -628,15 +628,16 @@ class AiRouterProvider(
             ordered.map { cfg ->
                 async {
                     if (isSiteDead(cfg)) {
-                        siteNotices[cfg.host] = "Odblokuj Cloudflare (WebView w ustawieniach)"
-                        return@async cfg to listOf(noticeItem(cfg, "${cfg.host}: Odblokuj Cloudflare (WebView w ustawieniach)"))
+                        val deadMsg = "Źródło niedostępne lub zablokowane (DNS/sieć)"
+                        siteNotices[cfg.host] = deadMsg
+                        return@async cfg to listOf(noticeItem(cfg, "${cfg.host}: $deadMsg"))
                     }
                     val doc = getDoc(cfg.base + "/", timeoutMs = 10_000L)
                     if (doc == null) {
                         val msg = if (cfg.cookie.isBlank()) {
-                            "Odblokuj Cloudflare lub odśwież ciasteczka"
+                            "Brak odpowiedzi serwera lub timeout (sprawdź logi)"
                         } else {
-                            "Odśwież ciasteczka w ustawieniach"
+                            "Brak odpowiedzi serwera lub wygasła sesja"
                         }
                         siteNotices[cfg.host] = msg
                         return@async cfg to listOf(noticeItem(cfg, "${cfg.host}: $msg"))
