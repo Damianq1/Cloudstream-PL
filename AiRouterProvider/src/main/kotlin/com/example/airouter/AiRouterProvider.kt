@@ -426,6 +426,8 @@ class AiRouterProvider(
         val cfg = configFor(host)
         val base = cfg?.base ?: mainUrl.trimEnd('/')
         val targetPageUrl = if (resolvedData.startsWith("http")) resolvedData else absUrl(base, resolvedData)
+        val cfg = configFor(host)
+        val base = cfg?.base ?: mainUrl.trimEnd('/')
         if (host.contains("facebook.com", true) || host.contains("twitter.com", true) || host.contains("x.com", true) || host.contains("instagram.com", true) || host.contains("tiktok.com", true)) {
             return false
         }
