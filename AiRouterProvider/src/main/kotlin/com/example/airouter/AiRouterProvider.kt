@@ -82,107 +82,23 @@ class AiRouterProvider(
             .trim()
     }
 
-    private fun isJunkTitle(text: String): Boolean {
-        val norm = normalizeText(text)
-        return norm.isBlank() || norm.length <= 1 || norm in junkTitles
-    }
-
-    private fun isJunkUrl(url: String): Boolean {
-        val lower = url.lowercase().substringBefore("#")
-        val path = lower.substringAfter("://").substringAfter("/", "").trimEnd('/')
-        if (path.isBlank()) return true
-        val badSegments = listOf(
-            "category/", "kategoria/", "kategorie/", "genre/", "gatunek/", "tag/",
-            "/cat/", "sort:", "quality:", "request-film", "login", "register",
-            "regulamin", "kontakt", "polityka", "page/", "strona/", "rok/", "year/",
-            "quality=", "sort=", "feed/", "comments/", "dodaj-wideo", "index/",
-            "movie/add", "wp-content/", "wp-json/", "cdn-cgi/",
-            "filmy-top-20", "all-categories", "/chat", "/dir/", "/ranking/",
-            "/abuse", "/faq", "/lost-password", "dodaj-linki", "{{"
+    private fun isJunkTitle(title: String): Boolean {
+        val rawLower = title.trim().lowercase()
+        if (rawLower.length < 2) return true
+        val cleaned = rawLower.replace(Regex("""[^\p{L}\p{N}\s.]+"""), " ").replace(Regex("""\s+"""), " ").trim()
+        if (cleaned.length < 2) return true
+        val junkExact = setOf(
+            "dladzieci", "dla dzieci", "listynew", "listy new", "rekomendacje", "rekomendacj",
+            "premium", "regulamin", "kontakt", "logowanie", "zaloguj", "rejestracja",
+            "szukaj", "wyszukiwarka", "strona glowna", "strona główna", "polityka",
+            "cookies", "ciasteczka", "dmca", "faq", "pomoc", "kategorie", "gatunki",
+            "filmy", "seriale", "serial", "film", "nowosci", "nowości", "top", "polecane",
+            "filman.cc", "filman"
         )
-        if (badSegments.any { path.contains(it) }) return true
-        val exactBad = setOf("movies", "movie", "filmy", "film", "series", "seriale", "serial", "4k", "hd")
-        if (path in exactBad) return true
+        if (rawLower in junkExact || cleaned in junkExact) return true
+        val junkPrefixes = listOf("rekomendacj", "listynew", "premiu", "dla dzieci", "dladzieci")
+        if (junkPrefixes.any { cleaned.startsWith(it) }) return true
         return false
-    }
-
-    private fun matchesQuery(title: String, url: String, queryTokens: List<String>): Boolean {
-        if (queryTokens.isEmpty()) return true
-        val haystack = normalizeText("$title ${url.substringAfterLast("/")}")
-        return queryTokens.all { token -> haystack.contains(token) }
-    }
-
-    private suspend fun isSinkhole(host: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val ip = InetAddress.getByName(host).hostAddress ?: ""
-            ip.startsWith("192.0.2.") ||
-                ip.startsWith("198.51.100.") ||
-                ip.startsWith("203.0.113.") ||
-                ip == "0.0.0.0" ||
-                ip == "127.0.0.1"
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private val checkedSites = ConcurrentHashMap.newKeySet<String>()
-
-    private suspend fun isSiteDead(cfg: SiteConfig): Boolean {
-        val h = cfg.host
-        if (h.isBlank() || h in deadSites) return true
-        if (isSinkhole(h)) {
-            deadSites.add(h)
-            Log.w("AiRouter", "SINKHOLE $h")
-            return true
-        }
-        if (checkedSites.add(h)) {
-            val probe = getDoc(cfg.base + "/", timeoutMs = 6_000L)
-            val bodyLen = probe?.body()?.text()?.trim()?.length ?: 0
-            if (probe == null || bodyLen < 40) {
-                deadSites.add(h)
-                Log.w("AiRouter", "SELF-CHECK DEAD $h (len=$bodyLen)")
-                return true
-            }
-        }
-        return false
-    }
-
-    private fun absUrl(base: String, raw: String): String {
-        val trimmed = raw.trim()
-        return when {
-            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
-            trimmed.startsWith("//") -> "https:$trimmed"
-            else -> base.trimEnd('/') + "/" + trimmed.trimStart('/')
-        }
-    }
-
-    private suspend fun getDoc(
-        url: String,
-        referer: String? = null,
-        headers: Map<String, String> = emptyMap(),
-        timeoutMs: Long = 10_000L
-    ): org.jsoup.nodes.Document? {
-        val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
-        if (host in deadSites) return null
-        val cookie = cookieFor(host)
-        val h = headers + (if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap())
-        return withTimeoutOrNull(timeoutMs) {
-            httpSemaphore.withPermit {
-                try {
-                    app.get(url, referer = referer, headers = h, interceptor = interceptor).document
-                } catch (e: UnknownHostException) {
-                    deadSites.add(host); Log.w("AiRouter", "NXDOMAIN $url"); null
-                } catch (e: SocketTimeoutException) {
-                    Log.w("AiRouter", "TIMEOUT $url"); null
-                } catch (e: SSLPeerUnverifiedException) {
-                    deadSites.add(host); Log.w("AiRouter", "SSL $url"); null
-                } catch (e: IOException) {
-                    if (e.message != "Canceled") Log.w("AiRouter", "IO $url ${e.message}"); null
-                } catch (e: Exception) {
-                    Log.w("AiRouter", "ERR $url ${e.message}"); null
-                }
-            }
-        }
     }
 
     private fun slugToTitle(url: String): String {
@@ -232,7 +148,7 @@ class AiRouterProvider(
                 a?.text()?.trim().orEmpty()
             )
             val firstGood = candidates.firstOrNull { !isJunkTitle(it) }.orEmpty()
-            val rawTitle = if (hostLabel.contains("iitv", true) && (firstGood.isBlank() || firstGood.startsWith("odcinek", true) || firstGood.matches(Regex("""(?i)^s\d+e\d+.*""")))) {
+            val rawTitle = if (hostLabel.contains("iitv", true) && (firstGood.isBlank() || firstGood.startsWith("odcinek", true) || firstGood.matches(Regex("""(?i)^s\d+e\d+.*"""))
                 val slug = slugToTitle(abs)
                 if (slug.isNotBlank() && !isJunkTitle(slug)) slug else firstGood.ifBlank { slug }
             } else {
