@@ -220,12 +220,26 @@ class AiRouterProvider(
                     put("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
                     if (cookie.isNotBlank()) put("Cookie", cookie)
                 }
-                val res = app.get(url, referer = referer, headers = headers, interceptor = interceptor)
-                if (isBlockedRedirectUrl(res.url)) {
-                    Log.w("AiRouter", "getDoc blocked redirect ($url -> ${res.url})")
-                    return@withPermit null
+                val uaList = listOf(
+                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+                )
+                for (ua in uaList) {
+                    val tryHeaders = headers.toMutableMap().apply { put("User-Agent", ua) }
+                    val res = app.get(url, referer = referer, headers = tryHeaders, interceptor = interceptor)
+                    if (isBlockedRedirectUrl(res.url)) {
+                        Log.w("AiRouter", "getDoc blocked redirect ($url -> ${res.url})")
+                        continue
+                    }
+                    val doc = res.document
+                    val htmlLow = doc?.html()?.lowercase().orEmpty()
+                    val isCf = htmlLow.contains("cdn-cgi") || htmlLow.contains("just a moment") || htmlLow.contains("challenge-platform")
+                    if (doc != null && !isCf && htmlLow.length > 200) {
+                        return@withPermit doc
+                    }
                 }
-                res.document
+                null
             } catch (e: Exception) {
                 when (e) {
                     is UnknownHostException, is SocketTimeoutException, is IOException, is SSLPeerUnverifiedException ->

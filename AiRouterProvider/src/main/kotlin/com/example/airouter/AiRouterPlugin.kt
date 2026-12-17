@@ -174,7 +174,7 @@ class AiRouterPlugin : Plugin() {
             val cfg = configs[pos]
             val currentUser = etUser.text.toString().trim()
             val currentPass = etPass.text.toString().trim()
-            val loginUrl = cfg.base + "/login"
+            val loginUrl = cfg.base + "/"
 
             val webView = WebView(context).apply {
                 settings.javaScriptEnabled = true
@@ -213,7 +213,7 @@ class AiRouterPlugin : Plugin() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (url == null) return
-                    if (url.contains("/login", true) && (currentUser.isNotBlank() || currentPass.isNotBlank())) {
+                    if (false && (currentUser.isNotBlank() || currentPass.isNotBlank())) {
                         val jsUser = JSONObject.quote(currentUser)
                         val jsPass = JSONObject.quote(currentPass)
                         val js = """
@@ -246,7 +246,7 @@ class AiRouterPlugin : Plugin() {
                             })();
                         """.trimIndent()
                         view?.evaluateJavascript(js, null)
-                    } else if (!url.contains("/login", true)) {
+                    if (url.isNotBlank()) {
                         cookieManager.flush()
                         val cookies = cookieManager.getCookie(url) ?: cookieManager.getCookie(cfg.base) ?: ""
                         if (cookies.isNotBlank()) {
@@ -305,32 +305,58 @@ class AiRouterPlugin : Plugin() {
                 tvHealthStatus.text = "Sprawdzanie ${configs.size} źródeł..."
                 Thread {
                     val okList = mutableListOf<String>()
+                    val cookieList = mutableListOf<String>()
                     val failList = mutableListOf<String>()
+                    val uaCandidates = listOf(
+                        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+                    )
                     for (c in configs) {
                         val target = if (c.site.startsWith("http")) c.site.trimEnd('/') + "/" else "https://${c.site.trimEnd('/')}/"
-                        val reachable = try {
-                            val req = okhttp3.Request.Builder()
-                                .url(target)
-                                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
-                                .build()
-                            val client = okhttp3.OkHttpClient.Builder()
-                                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-                                .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-                                .followRedirects(true)
-                                .build()
-                            client.newCall(req).execute().use { resp ->
-                                val body = resp.body?.string()?.trim().orEmpty()
-                                resp.isSuccessful && body.length >= 40
-                            }
-                        } catch (_: Exception) {
-                            false
-                        }
                         val label = c.site.substringAfter("://").substringBefore("/")
-                        if (reachable) okList.add(label) else failList.add(label)
+                        var status = "fail"
+                        for (ua in uaCandidates) {
+                            try {
+                                val reqBuilder = okhttp3.Request.Builder()
+                                    .url(target)
+                                    .header("User-Agent", ua)
+                                if (c.cookie.isNotBlank()) {
+                                    reqBuilder.header("Cookie", c.cookie)
+                                }
+                                val client = okhttp3.OkHttpClient.Builder()
+                                    .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                                    .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                                    .followRedirects(true)
+                                    .build()
+                                client.newCall(reqBuilder.build()).execute().use { resp ->
+                                    val body = resp.body?.string().orEmpty()
+                                    val low = body.lowercase()
+                                    val isCf = low.contains("cdn-cgi") || low.contains("just a moment") ||
+                                        low.contains("challenge-platform") || low.contains("cf-browser-verification")
+                                    val needsCookie = isCf || low.contains("cookie") || low.contains("ciastecz")
+                                    if (resp.isSuccessful && body.trim().length >= 80 && !isCf) {
+                                        status = "ok"
+                                    } else if (needsCookie && status != "ok") {
+                                        status = "cookie"
+                                    } else if (resp.code == 404 && status != "ok") {
+                                        status = "fail"
+                                    }
+                                }
+                                if (status == "ok") break
+                            } catch (_: Exception) { }
+                        }
+                        when (status) {
+                            "ok" -> okList.add(label)
+                            "cookie" -> cookieList.add(label)
+                            else -> failList.add(label)
+                        }
                     }
                     tvHealthStatus.post {
-                        tvHealthStatus.text = "Działają (${okList.size}): ${okList.joinToString(", ").ifBlank { "brak" }}\n" +
-                            "Problemy (${failList.size}): ${failList.joinToString(", ").ifBlank { "brak" }}"
+                        tvHealthStatus.text =
+                            "OK (${okList.size}): ${okList.joinToString(", ").ifBlank { "brak" }}\n" +
+                            "Odśwież cookies/CF (${cookieList.size}): ${cookieList.joinToString(", ").ifBlank { "brak" }}\n" +
+                            "Błędy (${failList.size}): ${failList.joinToString(", ").ifBlank { "brak" }}"
                     }
                 }.start()
             }
