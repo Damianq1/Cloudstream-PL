@@ -95,7 +95,7 @@ class AiRouterPlugin : Plugin() {
         val etSite = EditText(context).apply { hint = "Nowa strona (np. maxvod.tv;filman.cc;ekino.ws)" }
         val btnAdd = Button(context).apply { text = "Dodaj strony" }
         val spinner = Spinner(context)
-        val etUser = EditText(context).apply { hint = "Login (email)" }
+        val etUser = EditText(context).apply { hint = "Login lub email" }
         val etPass = EditText(context).apply { hint = "Hasło" }
         val cbClearPass = CheckBox(context).apply {
             text = "Wyczyść hasło po zapisie (zostaw tylko cookies)"
@@ -192,11 +192,12 @@ class AiRouterPlugin : Plugin() {
                                     el.dispatchEvent(new Event('input', { bubbles: true }));
                                     el.dispatchEvent(new Event('change', { bubbles: true }));
                                 }
-                                var p = document.querySelector('input[type="password"]');
-                                var form = p ? (p.closest('form') || document) : document;
-                                var u = form.querySelector('input[type="email"], input[name*="email"], input[name*="user"], input[name*="login"], input[type="text"], input:not([type="password"]):not([type="hidden"]):not([type="checkbox"]):not([type="submit"])');
-                                setVal(u, $jsUser);
-                                setVal(p, $jsPass);
+                                document.querySelectorAll('input[type="password"]').forEach(function(p) {
+                                    var form = p.closest('form') || document;
+                                    var u = form.querySelector('input[type="email"], input[name*="email"], input[name*="user"], input[name*="login"], input[type="text"], input:not([type="password"]):not([type="hidden"]):not([type="checkbox"]):not([type="submit"])');
+                                    setVal(u, $jsUser);
+                                    setVal(p, $jsPass);
+                                });
                             })();
                         """.trimIndent()
                         view?.evaluateJavascript(js, null)
