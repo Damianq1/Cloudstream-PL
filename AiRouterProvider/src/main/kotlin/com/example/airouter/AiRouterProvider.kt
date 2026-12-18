@@ -235,7 +235,6 @@ class AiRouterProvider(
                     val doc = res.document
                     val htmlLow = doc?.html()?.lowercase().orEmpty()
                     if (res.code !in 200..299) { Log.w("AiRouter", "getDoc HTTP ${res.code} ($url)"); continue }
-                    if (res.code !in 200..299) { Log.w("AiRouter", "getDoc HTTP ${res.code} ($url)"); continue }
                     val isCf = htmlLow.contains("cdn-cgi") || htmlLow.contains("just a moment") || htmlLow.contains("challenge-platform")
                     if (doc != null && !isCf && htmlLow.length > 200) {
                         return@withPermit doc
