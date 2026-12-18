@@ -729,7 +729,12 @@ class AiRouterProvider(
             }
         } else {
             perSite.map { (cfg, items) ->
-                HomePageList(cfg.host, if (items.isEmpty()) emptyList() else applySort(items))
+                val safeItems = if (items.isNotEmpty()) {
+                    applySort(items)
+                } else {
+                    listOf(noticeItem(cfg, cfg.host))
+                }
+                HomePageList(cfg.host, safeItems)
             }
         }
 
