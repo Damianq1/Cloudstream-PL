@@ -18,6 +18,7 @@ import android.widget.Spinner
 import android.widget.Toast
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 @CloudstreamPlugin
@@ -363,7 +364,7 @@ class AiRouterPlugin : Plugin() {
                                 put("User-Agent", uaList.first())
                                 if (c.cookie.isNotBlank()) put("Cookie", c.cookie)
                             }
-                            val res = com.lagradost.cloudstream3.app.get(target, headers = headers, interceptor = cfInterceptor)
+                            val res = runBlocking { com.lagradost.cloudstream3.app.get(target, headers = headers, interceptor = cfInterceptor) }
                             val body = res.text
                             val low = body.lowercase()
                             val isCf = low.contains("cdn-cgi") || low.contains("just a moment") || low.contains("challenge-platform")
