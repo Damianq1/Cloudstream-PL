@@ -331,51 +331,50 @@ class AiRouterPlugin : Plugin() {
             setPadding(0, 12, 0, 8)
         }
         val btnCheckHealth = Button(context).apply {
-            text = "Sprawdź źródła"
+            text = "Sprawdź źródła (app.get + CF)"
             setOnClickListener {
-                tvHealthStatus.text = "Sprawdzanie ${configs.size} źródeł..."
+                tvHealthStatus.text = "Sprawdzanie ${configs.size} źródeł (z CfInterceptor)..."
                 Thread {
                     val okList = mutableListOf<String>()
                     val cookieList = mutableListOf<String>()
                     val failList = mutableListOf<String>()
-                    val uaCandidates = listOf(
+                    val uaList = listOf(
                         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
                         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
                         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
                     )
+                    val killer = com.lagradost.cloudstream3.network.CloudflareKiller()
+                    val cfInterceptor = object : okhttp3.Interceptor {
+                        override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+                            val res = chain.proceed(chain.request())
+                            val body = try { res.peekBody(512 * 1024).string() } catch (_: Exception) { "" }
+                            val title = if (body.isNotBlank()) org.jsoup.Jsoup.parse(body).select("title").text() else ""
+                            if (title == "Just a moment...") return killer.intercept(chain)
+                            return res
+                        }
+                    }
                     for (c in configs) {
                         val target = if (c.site.startsWith("http")) c.site.trimEnd('/') + "/" else "https://${c.site.trimEnd('/')}/"
                         val label = c.site.substringAfter("://").substringBefore("/")
                         var status = "fail"
-                        for (ua in uaCandidates) {
-                            try {
-                                val reqBuilder = okhttp3.Request.Builder()
-                                    .url(target)
-                                    .header("User-Agent", ua)
-                                if (c.cookie.isNotBlank()) {
-                                    reqBuilder.header("Cookie", c.cookie)
-                                }
-                                val client = okhttp3.OkHttpClient.Builder()
-                                    .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-                                    .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-                                    .followRedirects(true)
-                                    .build()
-                                client.newCall(reqBuilder.build()).execute().use { resp ->
-                                    val body = resp.body?.string().orEmpty()
-                                    val low = body.lowercase()
-                                    val isCf = low.contains("cdn-cgi") || low.contains("just a moment") ||
-                                        low.contains("challenge-platform") || low.contains("cf-browser-verification")
-                                    val needsCookie = (isCf && body.trim().length < 2500) || resp.code == 401 || resp.code == 403
-                                    if (resp.isSuccessful && body.trim().length >= 80 && !isCf) {
-                                        status = "ok"
-                                    } else if (needsCookie && status != "ok") {
-                                        status = "cookie"
-                                    } else if (status != "ok") {
-                                        status = "fail"
-                                    }
-                                }
-                                if (status == "ok") break
-                            } catch (_: Exception) { }
+                        val cfg = SiteConfig(c.site, c.user, c.pass, c.cookie)
+                        try {
+                            val headers = buildMap {
+                                put("User-Agent", uaList.first())
+                                if (c.cookie.isNotBlank()) put("Cookie", c.cookie)
+                            }
+                            val res = com.lagradost.cloudstream3.app.get(target, headers = headers, interceptor = cfInterceptor)
+                            val body = res.text
+                            val low = body.lowercase()
+                            val isCf = low.contains("cdn-cgi") || low.contains("just a moment") || low.contains("challenge-platform")
+                            if (res.code in 200..299 && body.length > 200 && !isCf) status = "ok"
+                            else if (isCf || res.code == 403 || res.code == 401) status = "cookie"
+                            else status = "fail"
+                        } catch (e: Exception) {
+                            val msg = e.message ?: ""
+                            if (msg.contains("UnknownHost") || msg.contains("NXDOMAIN")) status = "fail"
+                            else if (msg.contains("SSL") || msg.contains("timeout")) status = "fail"
+                            else status = "fail"
                         }
                         when (status) {
                             "ok" -> okList.add(label)
@@ -386,14 +385,12 @@ class AiRouterPlugin : Plugin() {
                     tvHealthStatus.post {
                         tvHealthStatus.text =
                             "OK (${okList.size}): ${okList.joinToString(", ").ifBlank { "brak" }}\n" +
-                            "Odśwież cookies/CF (${cookieList.size}): ${cookieList.joinToString(", ").ifBlank { "brak" }}\n" +
+                            "Cloudflare/ciasteczka (${cookieList.size}): ${cookieList.joinToString(", ").ifBlank { "brak" }}\n" +
                             "Błędy (${failList.size}): ${failList.joinToString(", ").ifBlank { "brak" }}"
                     }
                 }.start()
             }
         }
-        layout.addView(cbGroupByCategory)
-        layout.addView(spSort)
         layout.addView(btnCheckHealth)
         layout.addView(tvHealthStatus)
         val btnShowLogs = Button(context).apply {
