@@ -741,48 +741,68 @@ class AiRouterProvider(
         return newHomePageResponse(lists)
     }
 
+    
+    private suspend fun searchSingleConfig(cfg: SiteConfig, query: String): List<SearchResponse> {
+        if (isSiteDead(cfg)) return emptyList()
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val candidates = listOf(
+            "${cfg.base}/?s=$encoded",
+            "${cfg.base}/szukaj?q=$encoded",
+            "${cfg.base}/search/$encoded",
+            "${cfg.base}/"
+        )
+        for (url in candidates) {
+            val doc = getDoc(url, timeoutMs = 8_000L) ?: continue
+            val links = doc.select("a[href]")
+            val parsed = links.mapNotNull { el ->
+                val href = el.absUrl("href").ifBlank { return@mapNotNull null }
+                if (!href.startsWith("http")) return@mapNotNull null
+                val host = href.substringAfter("://").substringBefore("/").substringBefore(":")
+                if (!host.equals(cfg.host, true) && !host.endsWith(".${cfg.host}", true)) return@mapNotNull null
+                if (href.contains("/tag/") || href.contains("/category/") || href.contains("/login") || href.contains("/register")) return@mapNotNull null
+                val title = el.attr("title").ifBlank { el.text() }.trim()
+                if (title.length < 2 || junkTitles.any { title.lowercase().contains(it) }) return@mapNotNull null
+                val poster = el.selectFirst("img")?.let { img ->
+                    img.absUrl("data-src").ifBlank { img.absUrl("src") }
+                }?.takeIf { it.isNotBlank() }
+                newMovieSearchResponse("${cfg.host}: $title", href, TvType.Movie) {
+                    this.posterUrl = poster
+                }
+            }.distinctBy { it.url }.take(8)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
+    }
+
     override suspend fun search(query: String): List<SearchResponse>? {
-        if (query.startsWith("http://") || query.startsWith("https://")) {
-            val cleanTitle = slugToTitle(query).ifBlank { query }
-            return listOf(newMovieSearchResponse(cleanTitle, query, TvType.Movie))
+        val q = query.trim()
+        if (q.startsWith("http://") || q.startsWith("https://")) {
+            return listOf(newMovieSearchResponse(q, q, TvType.Movie))
         }
         if (configs.isEmpty()) return emptyList()
-
-        val q = query.trim().replace(Regex("\\s+"), "+")
-        val queryTokens = normalizeText(query).split(" ").filter { it.length >= 2 }
-        val templates = listOf("search?q=", "szukaj?q=", "?s=", "api/search?q=")
-        val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
-
-        val allHits: List<SearchResponse> = coroutineScope {
-            ordered.map { cfg ->
-                async {
-                    if (isSiteDead(cfg)) return@async emptyList<SearchResponse>()
-                    val siteHits = mutableListOf<SearchResponse>()
-                    for (t in templates) {
-                        val url = cfg.base.trimEnd('/') + "/" + t + q
-                        val doc = getDoc(url, referer = cfg.base + "/", timeoutMs = 8_000L) ?: continue
-                        val els = doc.select(
-                            "article, div.post, div.item, div.movie-card, a[href*=/movie/], a[href*=/film/], a[href*=/series/], a[href*=/serial/]"
-                        )
-                        if (els.isNotEmpty()) {
-                            val parsed = parseSearchElements(els, cfg.base, cfg.host, prefixHost = true, queryTokens = queryTokens)
-                            if (parsed.isNotEmpty()) {
-                                Log.w("AiRouter", "search hit ${cfg.host} [$t]: ${parsed.size}")
-                                siteHits.addAll(parsed)
-                                break
-                            }
+        val matchedHostCfg = configs.firstOrNull { it.host.equals(q, true) || q.contains(it.host, true) }
+        val targets = if (q.equals("all", true) || q == "*" || q.equals("test", true)) {
+            configs
+        } else if (matchedHostCfg != null) {
+            listOf(matchedHostCfg) + configs.filter { it.host != matchedHostCfg.host }
+        } else {
+            configs
+        }
+        val results = kotlinx.coroutines.coroutineScope {
+            targets.map { cfg ->
+                async(kotlinx.coroutines.Dispatchers.IO) {
+                    httpSemaphore.withPermit {
+                        try {
+                            searchSingleConfig(cfg, if (matchedHostCfg != null) "film" else q)
+                        } catch (_: Exception) {
+                            emptyList()
                         }
                     }
-                    siteHits
                 }
             }.awaitAll().flatten()
         }
-
-        return allHits
-            .sortedByDescending { !it.posterUrl.isNullOrBlank() }
-            .distinctBy { it.url }
+        return results.distinctBy { it.url }.take(60)
     }
-
     override suspend fun load(url: String): LoadResponse? {
         val doc = getDoc(url) ?: return null
         val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
