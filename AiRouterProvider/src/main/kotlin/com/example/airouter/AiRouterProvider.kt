@@ -757,7 +757,7 @@ class AiRouterProvider(
             "${cfg.base}/"
         )
         for (url in candidates) {
-            val doc = getDoc(url, timeoutMs = 3_000L, useCfInterceptor = false) ?: continue
+            val doc = getDoc(url, timeoutMs = 15_000L, useCfInterceptor = true) ?: continue
             val links = doc.select("a[href]")
             val parsed = links.mapNotNull { el ->
                 val href = el.absUrl("href").ifBlank { return@mapNotNull null }
@@ -793,7 +793,7 @@ class AiRouterProvider(
             listOf(matchedHostCfg) + configs.filter { it.host != matchedHostCfg.host }
         } else {
             // tylko strony z cookie (zalogowane) – reszta (Cloudflare challenge) i tak nie zadziala bez WebView
-            configs.filter { it.cookie.isNotBlank() }.ifEmpty { configs }
+            configs
         }
         val results = kotlinx.coroutines.coroutineScope {
             targets.map { cfg ->
