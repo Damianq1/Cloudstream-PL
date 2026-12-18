@@ -752,6 +752,41 @@ class AiRouterProvider(
     private suspend fun searchSingleConfig(cfg: SiteConfig, query: String): List<SearchResponse> {
         if (isSiteDead(cfg)) return emptyList()
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val queryTokensPre = normalizeText(query).split(" ").filter { it.length >= 2 }
+        // sprawdz bootstrapData (obejrzyj.to, ekino.ws itd.) – filtruj po query
+        try {
+            val homeDoc = getDoc(cfg.base + "/", timeoutMs = 5_000L, useCfInterceptor = false)
+            if (homeDoc != null && homeDoc.html().contains("window.bootstrapData")) {
+                val boot = extractBootstrapEntries(homeDoc.html(), cfg.base)
+                val bootItems = bootstrapToSearchResponses(boot, cfg)
+                val filtered = bootItems.filter { matchesQuery(it.name, it.url, queryTokensPre) }
+                if (filtered.isNotEmpty()) return filtered.take(8)
+            }
+        } catch (_: Exception) { }
+        if (cfg.host.contains("virpe", true)) {
+            try {
+                val res = app.post(
+                    "${cfg.base}/search.html",
+                    data = mapOf("search" to query),
+                    headers = if (cfg.cookie.isNotBlank()) mapOf("Cookie" to cfg.cookie) else emptyMap(),
+                    interceptor = if (false) interceptor else null
+                ).document
+                val links = res.select("a[href]")
+                val queryTokens = normalizeText(query).split(" ").filter { it.length >= 2 }
+                val parsed = links.mapNotNull { el ->
+                    val href = el.absUrl("href").ifBlank { return@mapNotNull null }
+                    if (!href.startsWith("http")) return@mapNotNull null
+                    val host = href.substringAfter("://").substringBefore("/").substringBefore(":")
+                    if (!host.equals(cfg.host, true) && !host.endsWith(".${cfg.host}", true)) return@mapNotNull null
+                    val title = el.attr("title").ifBlank { el.text() }.trim()
+                    if (title.length < 2 || junkTitles.any { title.lowercase().contains(it) }) return@mapNotNull null
+                    if (queryTokens.isNotEmpty() && !matchesQuery(title, href, queryTokens)) return@mapNotNull null
+                    val poster = el.selectFirst("img")?.let { img -> img.absUrl("data-src").ifBlank { img.absUrl("src") } }?.takeIf { it.isNotBlank() }
+                    newMovieSearchResponse("${cfg.host}: $title", href, TvType.Movie) { this.posterUrl = poster }
+                }.distinctBy { it.url }.take(8)
+                if (parsed.isNotEmpty()) return parsed
+            } catch (_: Exception) { }
+        }
         val candidates = listOf(
             "${cfg.base}/?s=$encoded",
             "${cfg.base}/"
@@ -759,6 +794,7 @@ class AiRouterProvider(
         for (url in candidates) {
             val doc = getDoc(url, timeoutMs = 3_000L, useCfInterceptor = false) ?: continue
             val links = doc.select("a[href]")
+            val queryTokens = normalizeText(query).split(" ").filter { it.length >= 2 }
             val parsed = links.mapNotNull { el ->
                 val href = el.absUrl("href").ifBlank { return@mapNotNull null }
                 if (!href.startsWith("http")) return@mapNotNull null
@@ -767,6 +803,7 @@ class AiRouterProvider(
                 if (href.contains("/tag/") || href.contains("/category/") || href.contains("/login") || href.contains("/register")) return@mapNotNull null
                 val title = el.attr("title").ifBlank { el.text() }.trim()
                 if (title.length < 2 || junkTitles.any { title.lowercase().contains(it) }) return@mapNotNull null
+                if (queryTokens.isNotEmpty() && !matchesQuery(title, href, queryTokens)) return@mapNotNull null
                 val poster = el.selectFirst("img")?.let { img ->
                     img.absUrl("data-src").ifBlank { img.absUrl("src") }
                 }?.takeIf { it.isNotBlank() }
