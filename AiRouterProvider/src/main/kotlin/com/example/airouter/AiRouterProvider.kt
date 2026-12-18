@@ -813,7 +813,14 @@ class AiRouterProvider(
             }
         }
 
-        val doc = getDoc(url) ?: return null
+        val doc = getDoc(url) ?: run {
+            val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
+            val cfg = configFor(host)
+            val fallbackTitle = slugToTitle(url).ifBlank { cfg?.host ?: host.ifBlank { url } }
+            return newMovieLoadResponse(fallbackTitle, url, TvType.Movie, url) {
+                this.plot = "Źródło chwilowo niedostępne lub wymaga odświeżenia sesji."
+            }
+        }
         val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
         val cfg = configFor(host)
         val base = cfg?.base ?: mainUrl.trimEnd('/')
