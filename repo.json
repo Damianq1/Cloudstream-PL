@@ -4,7 +4,5 @@
   "manifestVersion": 1,
   "pluginLists": [
     "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/plugins.json"
-  ],
-  "internalName": "AiRouter Provider",
-  "apiVersion": 1
+  ]
 }
