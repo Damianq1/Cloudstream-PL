@@ -457,8 +457,7 @@ class AiRouterPlugin : Plugin() {
                     .putString("sort_mode", selectedSort)
                     .apply()
                 saveConfigs(prefs, configs)
-                registerMainAPI(AiRouterProvider(configs, selectedGroupByCategory, selectedSort))
-                Toast.makeText(context, "Zapisano — odśwież ekran główny, aby zobaczyć zmiany", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Zapisano — przeładuj wtyczkę lub ekran główny, aby zobaczyć zmiany", Toast.LENGTH_LONG).show()
                 dialog.dismiss()
             }
         }
