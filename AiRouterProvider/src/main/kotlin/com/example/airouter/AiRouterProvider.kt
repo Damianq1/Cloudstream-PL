@@ -234,6 +234,8 @@ class AiRouterProvider(
                     }
                     val doc = res.document
                     val htmlLow = doc?.html()?.lowercase().orEmpty()
+                    if (res.code !in 200..299) { Log.w("AiRouter", "getDoc HTTP ${res.code} ($url)"); continue }
+                    if (res.code !in 200..299) { Log.w("AiRouter", "getDoc HTTP ${res.code} ($url)"); continue }
                     val isCf = htmlLow.contains("cdn-cgi") || htmlLow.contains("just a moment") || htmlLow.contains("challenge-platform")
                     if (doc != null && !isCf && htmlLow.length > 200) {
                         return@withPermit doc
@@ -409,10 +411,12 @@ class AiRouterProvider(
             val item: SearchResponse = if (isSeries) {
                 newTvSeriesSearchResponse(cleanTitle, cleanUrl, TvType.TvSeries, false) {
                     this.posterUrl = resolvedPoster
+                    this.apiName = name
                 }
             } else {
                 newMovieSearchResponse(cleanTitle, cleanUrl, TvType.Movie, false) {
                     this.posterUrl = resolvedPoster
+                    this.apiName = name
                 }
             }
             out.add(item)
@@ -589,6 +593,7 @@ class AiRouterProvider(
             if (existing == null || (existing.posterUrl.isNullOrBlank() && !poster.isNullOrBlank())) {
                 byUrl[abs] = newMovieSearchResponse(displayTitle, abs, type) {
                     this.posterUrl = poster
+                    this.apiName = name
                 }
             }
         }
@@ -602,7 +607,7 @@ class AiRouterProvider(
         val siteNotices = ConcurrentHashMap<String, String>()
 
         fun noticeItem(cfg: SiteConfig, label: String): SearchResponse =
-            newMovieSearchResponse(label, cfg.base, TvType.Movie)
+            newMovieSearchResponse(label, cfg.base, TvType.Movie) { this.apiName = name }
 
         fun detectBlockReason(htmlLower: String, hasCookie: Boolean): String {
             val isCf = htmlLower.contains("cdn-cgi") ||
@@ -657,9 +662,11 @@ class AiRouterProvider(
                             when (item) {
                                 is MovieSearchResponse -> newMovieSearchResponse(refined, item.url, TvType.Movie, false) {
                                     posterUrl = item.posterUrl
+                    this.apiName = name
                                 }
                                 is TvSeriesSearchResponse -> newTvSeriesSearchResponse(refined, item.url, TvType.TvSeries, false) {
                                     posterUrl = item.posterUrl
+                    this.apiName = name
                                 }
                                 else -> item
                             }
@@ -767,6 +774,7 @@ class AiRouterProvider(
                 }?.takeIf { it.isNotBlank() }
                 newMovieSearchResponse("${cfg.host}: $title", href, TvType.Movie) {
                     this.posterUrl = poster
+                    this.apiName = name
                 }
             }.distinctBy { it.url }.take(8)
             if (parsed.isNotEmpty()) return parsed
@@ -777,7 +785,7 @@ class AiRouterProvider(
     override suspend fun search(query: String): List<SearchResponse>? {
         val q = query.trim()
         if (q.startsWith("http://") || q.startsWith("https://")) {
-            return listOf(newMovieSearchResponse(q, q, TvType.Movie))
+            return listOf(newMovieSearchResponse(q, q, TvType.Movie) { this.apiName = name })
         }
         if (configs.isEmpty()) return emptyList()
         val matchedHostCfg = configs.firstOrNull { it.host.equals(q, true) || q.contains(it.host, true) }
@@ -810,6 +818,7 @@ class AiRouterProvider(
         if (isDeadHost) {
             return newMovieLoadResponse(cfgForUrl?.host ?: url, url, TvType.Movie, url) {
                 this.plot = "Host chwilowo niedostępny lub wymaga odświeżenia sesji."
+                this.apiName = name
             }
         }
 
@@ -819,6 +828,7 @@ class AiRouterProvider(
             val fallbackTitle = slugToTitle(url).ifBlank { cfg?.host ?: host.ifBlank { url } }
             return newMovieLoadResponse(fallbackTitle, url, TvType.Movie, url) {
                 this.plot = "Źródło chwilowo niedostępne lub wymaga odświeżenia sesji."
+                this.apiName = name
             }
         }
         val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
@@ -862,12 +872,14 @@ class AiRouterProvider(
                 this.posterUrl = poster
                 this.plot = plot
                 this.year = year
+                this.apiName = name
             }
         } else {
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, eps) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.year = year
+                this.apiName = name
             }
         }
     }
@@ -1232,7 +1244,6 @@ class AiRouterProvider(
                             found = true
                         } else {
                             loadExtractor(refreshUrl, finalUrl, subtitleCallback, callback)
-                            found = true
                         }
                     } else {
                         val finalOrigin = finalUrl.substringBefore("://") + "://" + finalUrl.substringAfter("://").substringBefore("/")
