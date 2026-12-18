@@ -42,3 +42,26 @@ jobs:
           publish_dir: ./builds
           publish_branch: builds
           keep_files: false
+
+      - name: Ensure internalName and apiVersion in manifests
+        run: |
+          python3 - << 'EOF'
+          from pathlib import Path
+          import json
+          for p in [Path("builds/plugins.json"), Path("builds/repo.json"), Path("plugins.json"), Path("repo.json")]:
+              if not p.exists():
+                  continue
+              data = json.loads(p.read_text(encoding="utf-8"))
+              items = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+              changed = False
+              for it in items:
+                  if isinstance(it, dict) and ("url" in it or "name" in it):
+                      if not it.get("internalName"):
+                          it["internalName"] = it.get("name") or "AiRouterProvider"
+                          changed = True
+                      if "apiVersion" not in it:
+                          it["apiVersion"] = 1
+                          changed = True
+              if changed:
+                  p.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          EOF
