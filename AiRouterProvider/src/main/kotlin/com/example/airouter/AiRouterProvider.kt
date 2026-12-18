@@ -677,7 +677,7 @@ class AiRouterProvider(
                     val cleaned = parsed
                         .sortedByDescending { !it.posterUrl.isNullOrBlank() }
                         .take(24)
-                    Log.w("AiRouter", "mainPage ${cfg.host}: raw=${links.size} parsed=${parsed.size} cleaned=${cleaned.size}")
+                    Log.w("AiRouter", "mainPage ${cfg.host}: raw=${links.size} parsed=${parsed.size} cleaned=${cleaned.size}"); AiRouterLog.d("mainPage", "${cfg.host}: raw=${links.size} parsed=${parsed.size} cleaned=${cleaned.size}")
                     if (cleaned.isNotEmpty()) {
                         cfg to cleaned
                     } else {
