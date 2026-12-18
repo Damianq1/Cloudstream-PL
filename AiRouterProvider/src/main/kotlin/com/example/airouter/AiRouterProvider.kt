@@ -804,6 +804,15 @@ class AiRouterProvider(
         return results.distinctBy { it.url }.take(60)
     }
     override suspend fun load(url: String): LoadResponse? {
+        // airouter-fallback-load
+        val cfgForUrl = configFor(url.substringAfter("://").substringBefore("/").substringBefore(":"))
+        val isDeadHost = cfgForUrl?.let { isSiteDead(it) } == true
+        if (isDeadHost) {
+            return newMovieLoadResponse(cfgForUrl?.host ?: url, url, TvType.Movie, url) {
+                this.plot = "Host chwilowo niedostępny lub wymaga odświeżenia sesji."
+            }
+        }
+
         val doc = getDoc(url) ?: return null
         val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
         val cfg = configFor(host)
