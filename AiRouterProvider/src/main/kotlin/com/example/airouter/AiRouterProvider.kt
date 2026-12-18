@@ -1183,6 +1183,11 @@ class AiRouterProvider(
             if (s.contains(".mp4", true) || s.contains(":4545") || s.contains("5.187") || s.contains("/stream", true)) {
                 callback.invoke(newExtractorLink(name, label, s, ExtractorLinkType.VIDEO) {
                     this.referer = base.trimEnd('/') + "/"
+                    this.headers = mapOf(
+                        "User-Agent" to "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                        "Referer" to base.trimEnd('/') + "/",
+                        "Origin" to base.trimEnd('/')
+                    )
                 })
                 return true
             }
@@ -1207,7 +1212,7 @@ class AiRouterProvider(
                     headers = apiHeaders,
                     interceptor = interceptor
                 ).text
-                Log.w("AiRouter", "maxvod cast-url ($uuid): ${castResp.take(180)}")
+                Log.w("AiRouter", "maxvod cast-url ($uuid): ${castResp.take(180)}"); AiRouterLog.d("maxvod", "cast-url $uuid: ${castResp.take(180)}"); AiRouterLog.d("maxvod", "cast-url $uuid: ${castResp.take(180)}")
                 val castUrl = try { org.json.JSONObject(castResp).optString("url") } catch (_: Exception) { "" }
                 if (castUrl.isNotBlank() && emitStream(absUrl(base, castUrl), label)) {
                     found = true
@@ -1220,7 +1225,7 @@ class AiRouterProvider(
                     headers = apiHeaders,
                     interceptor = interceptor
                 ).text
-                Log.w("AiRouter", "maxvod api-url ($uuid): ${apiResp.take(180)}")
+                Log.w("AiRouter", "maxvod api-url ($uuid): ${apiResp.take(180)}"); AiRouterLog.d("maxvod", "api-url $uuid: ${apiResp.take(180)}"); AiRouterLog.d("maxvod", "api-url $uuid: ${apiResp.take(180)}")
                 val playPath = try { org.json.JSONObject(apiResp).optString("url") } catch (_: Exception) { "" }
                 if (playPath.isNotBlank()) {
                     val playUrl = absUrl(base, playPath)
@@ -1231,14 +1236,14 @@ class AiRouterProvider(
                     val playResp = app.get(playUrl, referer = playerUrl, headers = h, interceptor = interceptor)
                     val finalUrl = playResp.url
                     val playHtml = playResp.text
-                    Log.w("AiRouter", "maxvod finalUrl: $finalUrl")
+                    Log.w("AiRouter", "maxvod finalUrl: $finalUrl"); AiRouterLog.d("maxvod", "finalUrl: $finalUrl"); AiRouterLog.d("maxvod", "finalUrl: $finalUrl")
                     val refreshMatch = Regex(
                         "<meta[^>]+http-equiv=['\"]refresh['\"][^>]+content=['\"][^'\"]*url=['\"]?([^'\"\\s>]+)",
                         RegexOption.IGNORE_CASE
                     ).find(playHtml)
                     val refreshUrl = refreshMatch?.groupValues?.get(1)?.trim().orEmpty()
                     if (refreshUrl.isNotBlank()) {
-                        Log.w("AiRouter", "maxvod refresh stream: $refreshUrl")
+                        Log.w("AiRouter", "maxvod refresh stream: $refreshUrl"); AiRouterLog.d("maxvod", "refresh stream: $refreshUrl"); AiRouterLog.d("maxvod", "refresh stream: $refreshUrl")
                         if (emitStream(refreshUrl, label)) {
                             found = true
                         } else {
@@ -1258,7 +1263,7 @@ class AiRouterProvider(
                         val directMedia = (absMedia + relMedia).distinct()
                         var emittedDirect = false
                         for (media in directMedia) {
-                            Log.w("AiRouter", "maxvod directMedia: $media (ref=$finalOrigin/)")
+                            Log.w("AiRouter", "maxvod directMedia: $media (ref=$finalOrigin/)"); AiRouterLog.d("maxvod", "directMedia: $media (ref=$finalOrigin/)"); AiRouterLog.d("maxvod", "directMedia: $media (ref=$finalOrigin/)")
                             if (media.contains(".m3u8", true)) {
                                 M3u8Helper.generateM3u8(label, media, "$finalOrigin/").forEach(callback)
                                 emittedDirect = true
