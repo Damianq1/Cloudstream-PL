@@ -227,7 +227,7 @@ class AiRouterProvider(
                 )
                 for (ua in uaList) {
                     val tryHeaders = headers.toMutableMap().apply { put("User-Agent", ua) }
-                    val res = app.get(url, referer = referer, headers = tryHeaders, interceptor = interceptor)
+                    val res = app.get(url, referer = referer, headers = tryHeaders, interceptor = if (useCfInterceptor) interceptor else null)
                     if (isBlockedRedirectUrl(res.url)) {
                         Log.w("AiRouter", "getDoc blocked redirect ($url -> ${res.url})"); AiRouterLog.w("getDoc", "blocked redirect $url -> ${res.url}")
                         continue
@@ -753,12 +753,10 @@ class AiRouterProvider(
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
         val candidates = listOf(
             "${cfg.base}/?s=$encoded",
-            "${cfg.base}/szukaj?q=$encoded",
-            "${cfg.base}/search/$encoded",
             "${cfg.base}/"
         )
         for (url in candidates) {
-            val doc = getDoc(url, timeoutMs = 8_000L) ?: continue
+            val doc = getDoc(url, timeoutMs = 3_000L, useCfInterceptor = false) ?: continue
             val links = doc.select("a[href]")
             val parsed = links.mapNotNull { el ->
                 val href = el.absUrl("href").ifBlank { return@mapNotNull null }
@@ -793,7 +791,8 @@ class AiRouterProvider(
         } else if (matchedHostCfg != null) {
             listOf(matchedHostCfg) + configs.filter { it.host != matchedHostCfg.host }
         } else {
-            configs
+            // tylko strony z cookie (zalogowane) – reszta (Cloudflare challenge) i tak nie zadziala bez WebView
+            configs.filter { it.cookie.isNotBlank() }.ifEmpty { configs }
         }
         val results = kotlinx.coroutines.coroutineScope {
             targets.map { cfg ->
