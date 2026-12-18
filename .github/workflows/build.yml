@@ -27,7 +27,7 @@ jobs:
           find . -name "*.cs3" -not -path "./builds/*" -exec cp {} builds/ \;
           cp AiRouterProvider/repo.json builds/repo.json
           ls -la builds/
-          python3 -c "import os, json; files = sorted(f for f in os.listdir('builds') if f.endswith('.cs3')); plugins = [{'name': f.replace('.cs3', ''), 'url': 'https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/' + f, 'version': 1, 'description': 'Universal AI-powered router provider', 'authors': ['Damianq1'], 'tvTypes': ['Movie', 'TvSeries'], 'language': 'pl', 'status': 1, 'iconUrl': ''} for f in files]; open('builds/plugins.json', 'w').write(json.dumps(plugins, indent=2)); print(json.dumps(plugins, indent=2))"
+          python3 -c "import os, json; files = sorted(f for f in os.listdir('builds') if f.endswith('.cs3')); plugins = [{'name': f.replace('.cs3', ''), 'internalName': f.replace('.cs3', ''), 'apiVersion': 1, 'url': 'https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/' + f, 'version': 1, 'description': 'Universal AI-powered router provider', 'authors': ['Damianq1'], 'tvTypes': ['Movie', 'TvSeries'], 'language': 'pl', 'status': 1, 'iconUrl': ''} for f in files]; open('builds/plugins.json', 'w').write(json.dumps(plugins, indent=2)); print(json.dumps(plugins, indent=2))"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -43,25 +43,3 @@ jobs:
           publish_branch: builds
           keep_files: false
 
-      - name: Ensure internalName and apiVersion in manifests
-        run: |
-          python3 - << 'EOF'
-          from pathlib import Path
-          import json
-          for p in [Path("builds/plugins.json"), Path("builds/repo.json"), Path("plugins.json"), Path("repo.json")]:
-              if not p.exists():
-                  continue
-              data = json.loads(p.read_text(encoding="utf-8"))
-              items = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
-              changed = False
-              for it in items:
-                  if isinstance(it, dict) and ("url" in it or "name" in it):
-                      if not it.get("internalName"):
-                          it["internalName"] = it.get("name") or "AiRouterProvider"
-                          changed = True
-                      if "apiVersion" not in it:
-                          it["apiVersion"] = 1
-                          changed = True
-              if changed:
-                  p.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-          EOF
