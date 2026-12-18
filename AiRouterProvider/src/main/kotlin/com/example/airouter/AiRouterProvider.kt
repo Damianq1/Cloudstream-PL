@@ -728,12 +728,9 @@ class AiRouterProvider(
                 baseLists
             }
         } else {
-            perSite
-                .filter { (_, items) -> items.isNotEmpty() }
-                .map { (cfg, items) ->
-                    val isNoticeOnly = siteNotices.containsKey(cfg.host)
-                    HomePageList(cfg.host, if (isNoticeOnly) items else applySort(items))
-                }
+            perSite.map { (cfg, items) ->
+                HomePageList(cfg.host, if (items.isEmpty()) emptyList() else applySort(items))
+            }
         }
 
         return newHomePageResponse(lists)
