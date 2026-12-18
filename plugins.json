@@ -13,6 +13,8 @@
     ],
     "language": "pl",
     "status": 1,
-    "iconUrl": ""
+    "iconUrl": "",
+    "internalName": "AiRouterProvider",
+    "apiVersion": 1
   }
 ]
