@@ -865,7 +865,7 @@ class AiRouterProvider(
         val normalizedData = if (data.contains("?sezon=") || data.contains("&sezon=")) {
             data.substringBefore("?sezon=").substringBefore("&sezon=")
         } else {
-            normalizedData
+            data
         }
         val resolvedData = if (normalizedData.contains("sharer.php", true) || normalizedData.contains("intent/tweet", true) || normalizedData.contains("t.me/share", true)) {
             val rawU = Regex("""[?&]u=([^&]+)""").find(data)?.groupValues?.get(1).orEmpty()
