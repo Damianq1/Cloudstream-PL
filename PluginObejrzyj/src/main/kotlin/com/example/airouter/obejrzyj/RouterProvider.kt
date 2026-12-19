@@ -138,12 +138,21 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
     override suspend fun load(url: String): LoadResponse {
         val doc = fetchGuarded(url, allowExternalPlayer = true)
         val rawTitle = doc?.selectFirst("meta[property=og:title]")?.attr("content")
+            ?.ifBlank { doc.selectFirst("h1, .entry-title, .title")?.text() }
             ?.ifBlank { doc.title() }
             ?.ifBlank { name } ?: name
         val cleanTitle = rawTitle.replace("Logowanie", "", ignoreCase = true).trim(' ', '-', '|', '–').ifBlank { name }
-        val poster = doc?.selectFirst("meta[property=og:image]")?.attr("content")
-            ?.takeIf { it.isNotBlank() && !RedirectGuard.isAdOrTracker(it) }
-        val plot = doc?.selectFirst("meta[name=description]")?.attr("content")
+        val poster = listOf(
+            doc?.selectFirst("meta[property=og:image]")?.attr("content"),
+            doc?.selectFirst(".poster img, .thumb img, .cover img, img[data-src]")?.let {
+                it.attr("data-src").ifBlank { it.attr("src") }
+            }
+        ).firstOrNull { !it.isNullOrBlank() && !RedirectGuard.isAdOrTracker(it) }
+        val plot = listOf(
+            doc?.selectFirst("meta[name=description]")?.attr("content"),
+            doc?.selectFirst("meta[property=og:description]")?.attr("content"),
+            doc?.selectFirst(".description, .desc, .plot, .entry-content p, article p")?.text()
+        ).firstOrNull { !it.isNullOrBlank() }?.trim()
 
         val entries = doc?.select("a[href]")
             ?.mapNotNull { el ->
