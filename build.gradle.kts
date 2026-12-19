@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 buildscript {
     repositories {
         google()
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         // Shitpack repo which contains our tools and dependencies
         maven("https://jitpack.io")
@@ -22,6 +23,7 @@ buildscript {
 allprojects {
     repositories {
         google()
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         maven("https://jitpack.io")
     }
