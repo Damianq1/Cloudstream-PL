@@ -117,6 +117,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
                 val raw = img.attr("data-src").ifBlank { img.attr("src") }
                 if (raw.isBlank() || RedirectGuard.isAdOrTracker(raw)) null else img.absUrl("src").ifBlank { raw }
             }
+            if (listOf("/online", "/filmy", "/seriale", "/dladzieci", "/logowanie", "/rejestracja").any { href.trimEnd('/').endsWith(it, true) || href.contains("$it/", true) }) return@mapNotNull null
             newMovieSearchResponse(title, href, TvType.Movie) { posterUrl = poster }
         }.distinctBy { it.url }.take(40)
         if (items.isEmpty()) SourceErrorLog.record("empty_home", "url=$target")
@@ -139,6 +140,11 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
 
     
     override suspend fun load(url: String): LoadResponse {
+        val normUrl = url.trimEnd('/').lowercase()
+        if (listOf("/online", "/filmy", "/seriale", "/dladzieci", "/logowanie", "/rejestracja").any { normUrl.endsWith(it) }) {
+            SourceErrorLog.record("non_media_url", "url=$url")
+            return newMovieLoadResponse(name, url, TvType.Movie, "") { this.plot = "Wybierz konkretny film lub serial." }
+        }
         val doc = fetchGuarded(url, allowExternalPlayer = true)
         val rawTitle = doc?.selectFirst("meta[property=og:title]")?.attr("content")
             ?.ifBlank { doc.title() }
@@ -316,6 +322,10 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
 
         val pairs = extractTokenTargets(html, data)
         for ((linkId, rt) in pairs.take(12)) {
+            if (data.isBlank() || listOf("/online", "/filmy", "/seriale", "/dladzieci").any { data.trimEnd('/').endsWith(it, true) }) {
+                SourceErrorLog.record("stale_or_list_data", "data=$data")
+                return false
+            }
             val tokenUrl = "$mainUrl/link/token?link_id=$linkId&rt=$rt"
             try {
                 val resp = app.get(tokenUrl, headers = headers).text
