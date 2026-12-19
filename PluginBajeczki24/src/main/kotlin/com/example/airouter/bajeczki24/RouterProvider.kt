@@ -28,6 +28,9 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         return h
     }
 
+    private fun isBlockedServiceUrl(url: String): Boolean =
+        listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/centrum-pomocy", "/faq", "/dmca", "/rss", "/sitemap", "/polityka-prywatnosci", "/cookies").any { url.contains(it, true) }
+
     private suspend fun fetchGuarded(url: String, allowExternalPlayer: Boolean = false): Document? {
         var current = url
         repeat(6) { hop ->
@@ -61,14 +64,19 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         return null
     }
 
+    private fun looksLikeMediaUrl(url: String): Boolean =
+        listOf("/film", "/filmy", "/serial", "/seriale", "/odcinek", "/movie", "/series", "/watch", "/video", "/embed").any { url.contains(it, true) }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val target = if (page <= 1) startUrl else "$startUrl?page=$page"
         val doc = fetchGuarded(target) ?: return newHomePageResponse(name, emptyList())
-        val items = doc.select("a[href]").mapNotNull { el ->
+        val rawAnchors = doc.select("a[href]")
+        val mediaAnchors = rawAnchors.filter { looksLikeMediaUrl(it.absUrl("href")) }
+        val candidateAnchors = if (mediaAnchors.size >= 4) mediaAnchors else rawAnchors
+        val items = candidateAnchors.mapNotNull { el ->
             val href = el.absUrl("href")
             if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }) return@mapNotNull null
-            val blockedPath = listOf("/profil", "/logowanie", "/wylogowanie", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }
-            if (href.isBlank() || blockedPath || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
+            if (href.isBlank() || isBlockedServiceUrl(href) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
             val title = el.attr("title").ifBlank { el.text() }.trim()
             if (title.length < 2) return@mapNotNull null
             val poster = el.selectFirst("img")?.let { img ->
@@ -87,8 +95,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         return doc.select("a[href]").mapNotNull { el ->
             val href = el.absUrl("href")
             if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }) return@mapNotNull null
-            val blockedPath = listOf("/profil", "/logowanie", "/wylogowanie", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }
-            if (href.isBlank() || blockedPath || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
+            if (href.isBlank() || isBlockedServiceUrl(href) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
             val title = el.attr("title").ifBlank { el.text() }.trim()
             if (title.length < 2) return@mapNotNull null
             newMovieSearchResponse(title, href, TvType.Movie)
@@ -116,8 +123,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-                val blockedAuth = listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { data.contains(it, true) }
-        if (blockedAuth) {
+                        if (isBlockedServiceUrl(data)) {
             SourceErrorLog.record("blocked_data_url", "data=$data")
             return false
         }
