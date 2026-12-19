@@ -42,9 +42,9 @@ class SecVideoExtractor : ExtractorApi() {
                     newExtractorLink(
                         source = name,
                         name = if (quality != Qualities.Unknown.value) "$name ${quality}p" else name,
-                        url = streamUrl,
-                        referer = "$mainUrl/"
+                        url = streamUrl
                     ) {
+                        this.referer = "$mainUrl/"
                         this.quality = quality
                         this.headers = mapOf(
                             "User-Agent" to ua,
@@ -75,9 +75,9 @@ class SecVideoExtractor : ExtractorApi() {
                         newExtractorLink(
                             source = name,
                             name = if (quality != Qualities.Unknown.value) "$name ${quality}p" else name,
-                            url = streamUrl,
-                            referer = "$mainUrl/"
+                            url = streamUrl
                         ) {
+                            this.referer = "$mainUrl/"
                             this.quality = quality
                             this.headers = mapOf(
                                 "User-Agent" to ua,
