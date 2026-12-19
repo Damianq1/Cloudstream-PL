@@ -66,7 +66,8 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         val doc = fetchGuarded(target) ?: return newHomePageResponse(name, emptyList())
         val items = doc.select("a[href]").mapNotNull { el ->
             val href = el.absUrl("href")
-            if (href.isBlank() || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
+            val blockedPath = listOf("/profil", "/logowanie", "/wylogowanie", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }
+            if (href.isBlank() || blockedPath || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
             val title = el.attr("title").ifBlank { el.text() }.trim()
             if (title.length < 2) return@mapNotNull null
             val poster = el.selectFirst("img")?.let { img ->
@@ -84,11 +85,27 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         val doc = fetchGuarded("$mainUrl/?s=$encoded") ?: return emptyList()
         return doc.select("a[href]").mapNotNull { el ->
             val href = el.absUrl("href")
-            if (href.isBlank() || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
+            val blockedPath = listOf("/profil", "/logowanie", "/wylogowanie", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }
+            if (href.isBlank() || blockedPath || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
             val title = el.attr("title").ifBlank { el.text() }.trim()
             if (title.length < 2) return@mapNotNull null
             newMovieSearchResponse(title, href, TvType.Movie)
         }.distinctBy { it.url }.take(30)
+    }
+
+    
+    override suspend fun load(url: String): LoadResponse {
+        val doc = fetchGuarded(url, allowExternalPlayer = true)
+        val title = doc?.selectFirst("meta[property=og:title]")?.attr("content")
+            ?.ifBlank { doc.title() }
+            ?.ifBlank { name } ?: name
+        val poster = doc?.selectFirst("meta[property=og:image]")?.attr("content")
+            ?.takeIf { it.isNotBlank() && !RedirectGuard.isAdOrTracker(it) }
+        val plot = doc?.selectFirst("meta[name=description]")?.attr("content")
+        return newMovieLoadResponse(title, url, TvType.Movie, url) {
+            posterUrl = poster
+            this.plot = plot
+        }
     }
 
     override suspend fun loadLinks(

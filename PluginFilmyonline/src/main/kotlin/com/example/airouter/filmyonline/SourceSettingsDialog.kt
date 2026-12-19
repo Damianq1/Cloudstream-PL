@@ -1,59 +1,37 @@
 package com.example.airouter.filmyonline
 
-import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Bundle
+import android.os.Environment
 import android.text.InputType
 import android.widget.*
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class CookieImportActivity : Activity() {
-    private var pendingCookieEdit: EditText? = null
-    private var pendingStore: SourceSessionStore? = null
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-        }
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, REQ_PICK)
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_PICK && resultCode == RESULT_OK) {
-            val uri: Uri? = data?.data
-            if (uri != null) {
-                val store = SourceSessionStore(applicationContext)
-                val imported = store.importCookiesFromUri(uri)
-                Toast.makeText(
-                    applicationContext,
-                    if (imported.isNotBlank()) "Zaimportowano ciastka (filmyonline.cc)" else "Plik pusty lub niepoprawny",
-                    Toast.LENGTH_SHORT
-                ).show()
-                pendingCookieEdit?.setText(imported)
-                pendingStore?.markLoggedIn(imported.isNotBlank())
-            }
-        }
-        finish()
-    }
-
-    companion object {
-        private const val REQ_PICK = 9145
-    }
-}
-
 object SourceSettingsDialog {
+    private fun findCookieFiles(): List<File> {
+        val roots = listOfNotNull(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            File("/storage/emulated/0/Rozne"),
+            File("/storage/emulated/0/Download")
+        ).distinct()
+        val found = mutableListOf<File>()
+        for (root in roots) {
+            if (!root.exists() || !root.isDirectory) continue
+            root.walkTopDown().maxDepth(2).filter { f ->
+                f.isFile && (f.name.endsWith(".txt", true) || f.name.endsWith(".json", true) || f.name.endsWith(".local", true)) &&
+                    (f.name.contains("cookie", true) || f.name.contains("filmyonline", true) || f.name.contains("filman", true))
+            }.take(25).forEach { found.add(it) }
+        }
+        return found.distinctBy { it.absolutePath }
+    }
+
     fun show(context: Context) {
         val store = SourceSessionStore(context)
 
@@ -68,7 +46,6 @@ object SourceSettingsDialog {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
 
-        // Stan konta
         val authTs = store.getLastAuthTs()
         val authFormatted = if (authTs > 0L)
             SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(authTs))
@@ -134,7 +111,6 @@ object SourceSettingsDialog {
         authRow.addView(btnLogout)
         root.addView(authRow)
 
-        // Ciasteczka + Cloudflare
         root.addView(section("Ciasteczka i Cloudflare"))
         val cookieInput = EditText(context).apply {
             hint = "Wklej nagłówek Cookie (np. PHPSESSID=...; cf_clearance=...)"
@@ -145,29 +121,63 @@ object SourceSettingsDialog {
         root.addView(cookieInput)
 
         val cookieBtns1 = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnImportFile = Button(context).apply {
-            text = "Import z pliku"
+        val btnPaste = Button(context).apply {
+            text = "Wklej ze schowka"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
-                val i = Intent(context, CookieImportActivity::class.java)
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(i)
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
+                if (clip.isNotBlank()) {
+                    val parsed = store.parseImportedCookies(clip)
+                    cookieInput.setText(parsed)
+                    Toast.makeText(context, "Wklejono ciastka ze schowka", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Schowek jest pusty", Toast.LENGTH_SHORT).show()
+                }
             }
         }
+        val btnImportFile = Button(context).apply {
+            text = "Wczytaj z pliku"
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                val files = findCookieFiles()
+                if (files.isEmpty()) {
+                    Toast.makeText(context, "Brak plików *cookie*/*.json w Download/Rozne", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val labels = files.map { "${it.name} (${it.parentFile?.name})" }.toTypedArray()
+                AlertDialog.Builder(context)
+                    .setTitle("Wybierz plik ciasteczek")
+                    .setItems(labels) { _, which ->
+                        val imported = store.loadCookiesFromFile(files[which])
+                        if (imported.isNotBlank()) {
+                            cookieInput.setText(imported)
+                            store.markLoggedIn(true)
+                            statusView.text = "Status: ZALOGOWANO (plik)\nCiastka w pamięci: ${store.cookieNamesSummary()}"
+                            Toast.makeText(context, "Wczytano ${files[which].name}", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Nie udało się odczytać pliku", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .setNegativeButton("Anuluj", null)
+                    .show()
+            }
+        }
+        cookieBtns1.addView(btnPaste)
+        cookieBtns1.addView(btnImportFile)
+        root.addView(cookieBtns1)
+
         val btnSyncWv = Button(context).apply {
             text = "Odczytaj WebView"
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 store.syncFromWebView()
                 val fresh = store.getCookies()
                 cookieInput.setText(fresh)
-                statusView.text = "Status: ${if (store.isLoggedIn()) "ZALOGOWANO" else "SPRAWDŹ SESJĘ"}\nCiastka w pamięci: ${store.cookieNamesSummary()}"
-                Toast.makeText(context, "Zsynchronizowano ciastka", Toast.LENGTH_SHORT).show()
+                statusView.text = "Status: ${if (store.isLoggedIn()) "ZALOGOWANO" else "BRAK SESJI W WEBVIEW"}\nCiastka w pamięci: ${store.cookieNamesSummary()}"
+                Toast.makeText(context, if (fresh.isBlank()) "WebView nie ma ciastek dla filmyonline.cc" else "Zsynchronizowano ciastka", Toast.LENGTH_SHORT).show()
             }
         }
-        cookieBtns1.addView(btnImportFile)
-        cookieBtns1.addView(btnSyncWv)
-        root.addView(cookieBtns1)
+        root.addView(btnSyncWv)
 
         val btnClearCf = Button(context).apply {
             text = "Usuń ciasteczka (wymuś nowe Cloudflare)"
@@ -180,7 +190,6 @@ object SourceSettingsDialog {
         }
         root.addView(btnClearCf)
 
-        // Klient i adres startowy
         root.addView(section("Klient i punkt startowy"))
         val startUrlInput = EditText(context).apply {
             hint = "Adres startowy (np. https://filmyonline.cc/)"
@@ -237,7 +246,6 @@ object SourceSettingsDialog {
         }
         root.addView(cbDiag)
 
-        // Logi błędów
         root.addView(section("Logi błędów (filmyonline.cc)"))
         val logText = TextView(context).apply {
             text = SourceErrorLog.dump().ifBlank { "Brak wpisów w buforze." }

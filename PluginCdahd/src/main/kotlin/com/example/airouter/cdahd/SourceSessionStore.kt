@@ -63,9 +63,8 @@ class SourceSessionStore(private val context: Context) {
         val merged = readWebViewCookies()
         if (merged.isNotBlank()) {
             saveCookies(merged)
-            if (merged.contains("PHPSESSID=", true) || merged.contains("user_id=", true) || merged.contains("cf_clearance=", true)) {
-                markLoggedIn(true)
-            }
+            val hasSession = listOf("PHPSESSID=", "user_id=", "cf_clearance=", "session", "token", "BKD_REMEMBER=").any { merged.contains(it, true) }
+            if (hasSession) markLoggedIn(true) else markLoggedIn(false)
         }
     }
 
@@ -77,6 +76,18 @@ class SourceSessionStore(private val context: Context) {
             .filter { it.isNotBlank() }
             .distinct()
         return if (names.isEmpty()) "brak" else names.joinToString(", ")
+    }
+
+    fun loadCookiesFromFile(file: java.io.File): String {
+        return try {
+            if (!file.exists() || !file.canRead()) return ""
+            val parsed = parseImportedCookies(file.readText())
+            if (parsed.isNotBlank()) saveCookies(parsed)
+            parsed
+        } catch (e: Exception) {
+            SourceErrorLog.record("cookie_file", e.message ?: "error")
+            ""
+        }
     }
 
     fun parseImportedCookies(content: String): String {
