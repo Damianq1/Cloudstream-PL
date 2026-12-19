@@ -105,7 +105,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         val candidateAnchors = extractMediaAnchors(doc, mainUrl)
         val items = candidateAnchors.mapNotNull { el ->
             val href = el.absUrl("href")
-            if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }) return@mapNotNull null
+            if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap", "/user/register", "/index/kontakt", "/movie/cat").any { href.contains(it, true) }) return@mapNotNull null
             val label = el.text().ifBlank { el.attr("title") }.ifBlank { el.attr("alt") }.trim()
             if (href.isBlank() || isBlockedServiceUrl(href) || isNavOrLegalLabel(label) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
             val title = el.attr("title").ifBlank { el.text() }.trim()
@@ -125,7 +125,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         val doc = fetchGuarded("$mainUrl/?s=$encoded") ?: return emptyList()
         return doc.select("a[href]").mapNotNull { el ->
             val href = el.absUrl("href")
-            if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }) return@mapNotNull null
+            if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap", "/user/register", "/index/kontakt", "/movie/cat").any { href.contains(it, true) }) return@mapNotNull null
             val label = el.text().ifBlank { el.attr("title") }.ifBlank { el.attr("alt") }.trim()
             if (href.isBlank() || isBlockedServiceUrl(href) || isNavOrLegalLabel(label) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
             val title = el.attr("title").ifBlank { el.text() }.trim()

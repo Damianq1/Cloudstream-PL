@@ -145,24 +145,32 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
             ?.takeIf { it.isNotBlank() && !RedirectGuard.isAdOrTracker(it) }
         val plot = doc?.selectFirst("meta[name=description]")?.attr("content")
 
+        val episodeRegex = Regex("""(?i)(season|sezon|episode|odcinek|s\d{1,2}e\d{1,2}|\d+x\d+)""")
         val entries = doc?.select("a[href]")
             ?.mapNotNull { el ->
                 val href = el.absUrl("href")
                 if (href.trimEnd('/').equals(url.trimEnd('/'), true) || href.endsWith("/online", true)) return@mapNotNull null
                 val text = el.text().ifBlank { el.attr("title") }.ifBlank { el.selectFirst("img")?.attr("alt").orEmpty() }.trim()
                 if (href.isBlank() || isBlockedServiceUrl(href) || isNavOrLegalLabel(text)) return@mapNotNull null
-                newEpisode(href) { this.name = text.ifBlank { "Pozycja" } }
+                val looksLikeEpisode = episodeRegex.containsMatchIn(href) || episodeRegex.containsMatchIn(text)
+                if (!looksLikeEpisode) return@mapNotNull null
+                newEpisode(href) { this.name = text.ifBlank { "Odcinek" } }
             }
             ?.distinctBy { it.data }
             .orEmpty()
 
         val isLoginPage = doc?.selectFirst("input[type=password]") != null ||
             rawTitle.contains("logowanie", ignoreCase = true)
+        val looksLikeSeriesPage = entries.isNotEmpty() ||
+            rawTitle.contains("serial", ignoreCase = true) ||
+            (plot?.contains("serial", ignoreCase = true) == true) ||
+            url.contains("/serial", true) ||
+            url.contains("/seriale", true)
 
-        if (entries.isNotEmpty() && (isLoginPage || url.endsWith("/online") || url.contains("/kategoria", true))) {
+        if (entries.isNotEmpty() && (looksLikeSeriesPage || isLoginPage || url.endsWith("/online") || url.contains("/kategoria", true))) {
             return newTvSeriesLoadResponse(cleanTitle, url, TvType.TvSeries, entries) {
                 posterUrl = poster
-                this.plot = plot ?: "Wybierz pozycję z listy."
+                this.plot = plot ?: "Wybierz odcinek z listy."
             }
         }
 
