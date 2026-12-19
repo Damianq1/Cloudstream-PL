@@ -217,8 +217,18 @@ class AiRouterProvider(
             try {
                 val host = url.substringAfter("://").substringBefore("/").substringBefore(":")
                 val cookie = cookieFor(host)
+                val browserUa = if (cookie.contains("cf_clearance=", ignoreCase = true) || host.contains("filman", ignoreCase = true)) {
+                    "Mozilla/5.0 (Android 17; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0"
+                } else {
+                    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                }
                 val headers = buildMap {
-                    put("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+                    put("User-Agent", browserUa)
+                    put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    put("Accept-Language", "pl-PL")
+                    val effectiveReferer = referer?.takeIf { it.isNotBlank() }
+                        ?: if (host.contains("filman", ignoreCase = true)) "https://$host/logowanie" else "https://$host/"
+                    put("Referer", effectiveReferer)
                     if (cookie.isNotBlank()) put("Cookie", cookie)
                 }
                 val uaList = listOf(
