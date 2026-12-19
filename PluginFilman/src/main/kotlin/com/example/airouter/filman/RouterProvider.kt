@@ -238,6 +238,51 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         return targets.toList()
     }
 
+
+    private suspend fun collectSubpagesForLinks(
+        rootUrl: String,
+        headers: Map<String, String>,
+        maxPages: Int = 6
+    ): List<Pair<String, String>> {
+        val queue = ArrayDeque<Pair<String, Int>>()
+        val visited = linkedSetOf<String>()
+        val results = mutableListOf<Pair<String, String>>()
+
+        queue.add(rootUrl to 0)
+        while (queue.isNotEmpty() && results.size < maxPages) {
+            val (currentUrl, depth) = queue.removeFirst()
+            val norm = currentUrl.substringBefore("#").trimEnd('/')
+            if (norm.isBlank() || !visited.add(norm)) continue
+            if (isBlockedServiceUrl(currentUrl) || norm.endsWith("/404") || norm.endsWith("/online")) continue
+            if (!RedirectGuard.isAllowedHop(currentUrl)) continue
+
+            val doc = try {
+                fetchGuarded(currentUrl, allowExternalPlayer = true)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+
+            val html = doc.outerHtml()
+            results.add(currentUrl to html)
+
+            if (depth < 1) {
+                doc.select("a[href]")
+                    .mapNotNull { el ->
+                        val href = el.absUrl("href").trim()
+                        if (href.isBlank() || isBlockedServiceUrl(href) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
+                        if (!looksLikeMediaUrl(href) && !href.contains("embed", true) && !href.contains("player", true)) return@mapNotNull null
+                        val hNorm = href.substringBefore("#").trimEnd('/')
+                        if (hNorm in visited || hNorm.endsWith("/online")) return@mapNotNull null
+                        href
+                    }
+                    .distinct()
+                    .take(8)
+                    .forEach { nextUrl -> queue.add(nextUrl to (depth + 1)) }
+            }
+        }
+        return results
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
