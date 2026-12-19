@@ -6,6 +6,13 @@ import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Document
 
 class RouterProvider(private val appContext: Context? = null) : MainAPI() {
+        override val mainPage = mainPageOf(
+        "$mainUrl/online/" to "Online",
+        "$mainUrl/filmy/" to "Filmy",
+        "$mainUrl/seriale/" to "Seriale",
+        "$mainUrl/dladzieci/" to "Dla dzieci"
+    )
+
     override var mainUrl = "https://filman.cc"
     private val startUrl = "https://filman.cc/filmy/"
     override var name = "filman.cc"
