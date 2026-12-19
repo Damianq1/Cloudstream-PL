@@ -5,15 +5,26 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Environment
 import android.text.InputType
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.*
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -30,19 +41,28 @@ object SourceSettingsDialog {
         for (root in roots) {
             if (!root.exists() || !root.isDirectory) continue
             root.walkTopDown().maxDepth(2).filter { f ->
-                f.isFile && (f.name.endsWith(".txt", true) || f.name.endsWith(".json", true) || f.name.endsWith(".local", true)) &&
+                f.isFile &&
+                    (f.name.endsWith(".txt", true) || f.name.endsWith(".json", true) || f.name.endsWith(".local", true)) &&
                     (f.name.contains("cookie", true) || f.name.contains("zaluknij", true) || f.name.contains("filman", true))
             }.take(25).forEach { found.add(it) }
         }
         return found.distinctBy { it.absolutePath }
     }
 
-    private fun openEmbeddedLoginWebView(context: Context, store: SourceSessionStore, onDone: () -> Unit) {
-        val loginUrl = "https://zaluknij.cc/logowanie"
+    private fun openEmbeddedLoginWebView(
+        context: Context,
+        store: SourceSessionStore,
+        onDone: () -> Unit
+    ) {
+        val loginUrl = "$base_url/logowanie"
         val user = store.getUsername().replace("\\", "\\\\").replace("'", "\\'")
         val pass = store.getPassword().replace("\\", "\\\\").replace("'", "\\'")
+
         val webView = WebView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1200)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1200
+            )
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
@@ -63,6 +83,7 @@ object SourceSettingsDialog {
             }
             loadUrl(loginUrl)
         }
+
         AlertDialog.Builder(context)
             .setTitle("WebView: zaluknij.cc")
             .setView(webView)
@@ -72,7 +93,9 @@ object SourceSettingsDialog {
                 webView.destroy()
                 onDone()
             }
-            .setNegativeButton("Zamknij") { _, _ -> webView.destroy() }
+            .setNegativeButton("Zamknij") { _, _ ->
+                webView.destroy()
+            }
             .show()
     }
 
@@ -87,7 +110,7 @@ object SourceSettingsDialog {
         fun section(label: String) = TextView(context).apply {
             text = label
             setPadding(0, 20, 0, 6)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTypeface(typeface, Typeface.BOLD)
         }
 
         val authTs = store.getLastAuthTs()
@@ -129,6 +152,13 @@ object SourceSettingsDialog {
         }
         root.addView(cbClearPw)
 
+        val cookieInput = EditText(context).apply {
+            hint = "Wklej nagłówek Cookie (np. PHPSESSID=...; cf_clearance=...)"
+            setText(store.getCookies())
+            minLines = 3
+            maxLines = 6
+        }
+
         val authRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         val btnWebView = Button(context).apply {
             text = "Zaloguj / CF w WebView"
@@ -142,14 +172,13 @@ object SourceSettingsDialog {
                     }
                     Toast.makeText(context, "Zaktualizowano ciastka z WebView", Toast.LENGTH_SHORT).show()
                 }
-            
-                }
             }
         }
         val btnLogout = Button(context).apply {
             text = "Wyloguj"
             setOnClickListener {
                 store.logoutSession()
+                cookieInput.setText("")
                 statusView.text = "Status: NIEZALOGOWANO\nCiastka w pamięci: brak"
                 Toast.makeText(context, "Wylogowano i zresetowano sesję", Toast.LENGTH_SHORT).show()
             }
@@ -159,12 +188,6 @@ object SourceSettingsDialog {
         root.addView(authRow)
 
         root.addView(section("Ciasteczka i Cloudflare"))
-        val cookieInput = EditText(context).apply {
-            hint = "Wklej nagłówek Cookie (np. PHPSESSID=...; cf_clearance=...)"
-            setText(store.getCookies())
-            minLines = 3
-            maxLines = 6
-        }
         root.addView(cookieInput)
 
         val cookieBtns1 = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -261,7 +284,7 @@ object SourceSettingsDialog {
 
         uaSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             private var first = true
-            override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, pos: Int, id: Long) {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 if (first) { first = false; return }
                 uaInput.setText(
                     when (pos) {
