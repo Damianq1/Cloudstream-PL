@@ -5,22 +5,33 @@ import org.json.JSONObject
 
 object FilmanEmbedResolver {
     private val hostRegex = Regex(
-        "https?://(?:www\\.)?(?:voe\\.sx|vidmoly\\.[a-z]+|luluvdo\\.com|bysezoxexe\\.com|filemoon\\.[a-z]+|streamtape\\.[a-z]+|dood[a-z0-9.-]*\\.[a-z]+|cda\\.pl/video/[a-zA-Z0-9]+)[^\\s\"'<>]*"
+        """https?://(?:www\.)?(?:voe\.sx|vidmoly\.[a-z]+|luluvdo\.com|bysezoxexe\.com|filemoon\.[a-z]+|streamtape\.[a-z]+|dood[a-z0-9.-]*\.[a-z]+|cda\.pl/video/[a-zA-Z0-9]+)[^\s"'<>]*"""
+    )
+    private val tokenPairRegex = Regex(
+        """link/token\?link_id=(\d+)&(?:amp;)?rt=([a-zA-Z0-9_-]+)"""
+    )
+    private val globalRtRegex = Regex(
+        """["']?rt["']?\s*[:=]\s*["']([a-zA-Z0-9_-]{6,})["']"""
+    )
+    private val linkIdRegex = Regex(
+        """data-(?:link-id|id|link)=["'](\d{4,})["']"""
+    )
+    private val urlRegex = Regex("""https?://[^\s"'<>]+""")
+    private val iframeRegex = Regex(
+        """<iframe[^>]+src=["']([^"']+)["']""",
+        RegexOption.IGNORE_CASE
     )
 
     fun extractTokenPairs(html: String, pageUrl: String): List<Pair<String, String>> {
         val out = linkedSetOf<Pair<String, String>>()
-        Regex("link/token\\?link_id=(\\d+)&(?:amp;)?rt=([a-zA-Z0-9_-]+)")
-            .findAll(html).forEach { m ->
-                val id = m.groupValues[1].trim()
-                val rt = m.groupValues[2].trim()
-                if (id.isNotEmpty() && rt.isNotEmpty()) out.add(id to rt)
-            }
-        val globalRt = Regex("[\"'\]?rt[\"'\]?\\s*[:=]\\s*[\"'\]?([a-zA-Z0-9_-]{6,})[\"'\]?")
-            .find(html)?.groupValues?.get(1).orEmpty()
+        tokenPairRegex.findAll(html).forEach { m ->
+            val id = m.groupValues[1].trim()
+            val rt = m.groupValues[2].trim()
+            if (id.isNotEmpty() && rt.isNotEmpty()) out.add(id to rt)
+        }
+        val globalRt = globalRtRegex.find(html)?.groupValues?.get(1).orEmpty()
         if (globalRt.isNotEmpty()) {
-            Regex("data-(?:link-id|id|link)=[\"'\]?(\\d{4,})[\"'\]?")
-                .findAll(html).forEach { m -> out.add(m.groupValues[1] to globalRt) }
+            linkIdRegex.findAll(html).forEach { m -> out.add(m.groupValues[1] to globalRt) }
         }
         if (out.isEmpty()) {
             SourceErrorLog.record("filman_tokens", "0 token pairs on $pageUrl")
@@ -36,7 +47,7 @@ object FilmanEmbedResolver {
             listOf("url", "link", "embed", "src", "redirect")
                 .firstNotNullOfOrNull { k -> obj.optString(k, "").takeIf { it.startsWith("http") } }
         } catch (_: Exception) {
-            Regex("https?://[^\\s\"'<>]+").find(trimmed)?.value
+            urlRegex.find(trimmed)?.value
         }
     }
 
@@ -78,11 +89,10 @@ object FilmanEmbedResolver {
                 }
                 val body = resp.text
                 hostRegex.findAll(body).forEach { targets.add(it.value) }
-                Regex("<iframe[^>]+src=[\"'\]?([^\"'\s>]+)", RegexOption.IGNORE_CASE)
-                    .findAll(body).forEach { m ->
-                        val u = m.groupValues[1]
-                        if (u.startsWith("http") && !u.contains("tmp-url.pro", true)) targets.add(u)
-                    }
+                iframeRegex.findAll(body).forEach { m ->
+                    val u = m.groupValues[1]
+                    if (u.startsWith("http") && !u.contains("tmp-url.pro", true)) targets.add(u)
+                }
             } catch (e: Exception) {
                 SourceErrorLog.record("tmp_embed_err", "url=$embed err=${e.message}")
             }

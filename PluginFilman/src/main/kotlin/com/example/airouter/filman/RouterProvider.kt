@@ -1,18 +1,14 @@
 package com.example.airouter.filman
 
+import org.json.JSONObject
+
 import android.content.Context
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Document
 
 class RouterProvider(private val appContext: Context? = null) : MainAPI() {
-        override val mainPage = mainPageOf(
-        "$mainUrl/online/" to "Online",
-        "$mainUrl/filmy/" to "Filmy",
-        "$mainUrl/seriale/" to "Seriale",
-        "$mainUrl/dladzieci/" to "Dla dzieci"
-    )
-
+    
     override var mainUrl = "https://filman.cc"
     private val startUrl = "https://filman.cc/filmy/"
     override var name = "filman.cc"
@@ -205,7 +201,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         return try {
             val obj = JSONObject(trimmed)
             listOf("url", "link", "embed", "src", "redirect")
-                .firstNotNullOfOrNull { k -> obj.optString(k, "").takeIf { it.startsWith("http") } }
+                .firstNotNullOfOrNull<String, String> { k -> obj.optString(k, "").takeIf { it.startsWith("http") } }
         } catch (_: Exception) {
             Regex("https?://[^\\s\"']+").find(trimmed)?.value
         }
@@ -294,7 +290,8 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
             return false
         }
 
-        val store = SourceSessionStore(appContext)
+        val ctx = appContext ?: return false
+        val store = SourceSessionStore(ctx)
         val headers = mutableMapOf(
             "User-Agent" to store.getUserAgent(),
             "Accept" to "application/json, text/javascript, */*; q=0.01",
@@ -364,4 +361,12 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         return emitted > 0
     }
 
+    override val mainPage by lazy {
+        mainPageOf(
+            "$mainUrl/online/" to "Online",
+            "$mainUrl/filmy/" to "Filmy",
+            "$mainUrl/seriale/" to "Seriale",
+            "$mainUrl/dladzieci/" to "Dla dzieci"
+        )
+    }
 }
