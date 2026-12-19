@@ -10,3 +10,7 @@
 .cxx
 local.properties
 .vscodePAT_TOKEN
+
+# Local cookies / session overrides (never commit)
+*.cookies.local
+local_cookies.env

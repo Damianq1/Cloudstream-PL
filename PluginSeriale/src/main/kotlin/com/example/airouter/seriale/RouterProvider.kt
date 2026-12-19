@@ -1,0 +1,121 @@
+package com.example.airouter.seriale
+
+import android.content.Context
+import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.utils.*
+import org.jsoup.nodes.Document
+
+class RouterProvider(private val appContext: Context? = null) : MainAPI() {
+    override var mainUrl = "https://seriale.vip"
+    private val startUrl = "https://seriale.vip/"
+    override var name = "seriale.vip"
+    override val hasMainPage = true
+    override var lang = "pl"
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+
+    private val sessionStore by lazy { appContext?.let { SourceSessionStore(it) } }
+
+    private fun headers(): Map<String, String> {
+        val h = mutableMapOf(
+            "User-Agent" to (sessionStore?.getUserAgent()
+                ?: "Mozilla/5.0 (Android 17; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0"),
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Referer" to mainUrl
+        )
+        val cookies = sessionStore?.getCookies().orEmpty()
+        if (cookies.isNotBlank()) h["Cookie"] = cookies
+        return h
+    }
+
+    private suspend fun fetchGuarded(url: String, allowExternalPlayer: Boolean = false): Document? {
+        var current = url
+        repeat(6) { hop ->
+            if (!RedirectGuard.isAllowedHop(current, allowExternalPlayer = hop > 0 && allowExternalPlayer)) {
+                SourceErrorLog.record("redirect_block", "hop=$hop blocked url=$current")
+                return null
+            }
+            try {
+                val res = app.get(current, headers = headers(), allowRedirects = false)
+                val loc = res.headers["Location"] ?: res.headers["location"]
+                if (res.code in 300..399 && !loc.isNullOrBlank()) {
+                    val next = if (loc.startsWith("http")) loc else mainUrl.trimEnd('/') + "/" + loc.trimStart('/')
+                    if (RedirectGuard.isAdOrTracker(next)) {
+                        SourceErrorLog.record("ad_redirect", "$current -> $next")
+                        return null
+                    }
+                    current = next
+                    return@repeat
+                }
+                if (res.code !in 200..299) {
+                    SourceErrorLog.record("http_${res.code}", "url=$current authRequired=False")
+                    return null
+                }
+                return res.document
+            } catch (e: Exception) {
+                SourceErrorLog.record("fetch_err", "url=$current err=${e.message}")
+                return null
+            }
+        }
+        SourceErrorLog.record("redirect_loop", "url=$url")
+        return null
+    }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val target = if (page <= 1) startUrl else "$startUrl?page=$page"
+        val doc = fetchGuarded(target) ?: return newHomePageResponse(name, emptyList())
+        val items = doc.select("a[href]").mapNotNull { el ->
+            val href = el.absUrl("href")
+            if (href.isBlank() || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
+            val title = el.attr("title").ifBlank { el.text() }.trim()
+            if (title.length < 2) return@mapNotNull null
+            val poster = el.selectFirst("img")?.let { img ->
+                val raw = img.attr("data-src").ifBlank { img.attr("src") }
+                if (raw.isBlank() || RedirectGuard.isAdOrTracker(raw)) null else img.absUrl("src").ifBlank { raw }
+            }
+            newMovieSearchResponse(title, href, TvType.Movie) { posterUrl = poster }
+        }.distinctBy { it.url }.take(40)
+        if (items.isEmpty()) SourceErrorLog.record("empty_home", "url=$target")
+        return newHomePageResponse(HomePageList(name, items), hasNext = items.isNotEmpty())
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val doc = fetchGuarded("$mainUrl/?s=$encoded") ?: return emptyList()
+        return doc.select("a[href]").mapNotNull { el ->
+            val href = el.absUrl("href")
+            if (href.isBlank() || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
+            val title = el.attr("title").ifBlank { el.text() }.trim()
+            if (title.length < 2) return@mapNotNull null
+            newMovieSearchResponse(title, href, TvType.Movie)
+        }.distinctBy { it.url }.take(30)
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val doc = fetchGuarded(data, allowExternalPlayer = true) ?: return false
+        var found = false
+        val embeds = LinkedHashSet<String>()
+        doc.select("iframe[src], iframe[data-src], a[href]").forEach { el ->
+            val raw = el.attr("src").ifBlank { el.attr("data-src") }.ifBlank { el.attr("href") }.trim()
+            if (raw.startsWith("http") && !RedirectGuard.isAdOrTracker(raw)) {
+                val hostPart = raw.substringAfter("://").substringBefore("/")
+                if (!hostPart.contains("seriale.vip", true)) embeds.add(raw)
+            }
+        }
+        for (embed in embeds.take(25)) {
+            try {
+                loadExtractor(embed, data, subtitleCallback, callback)
+                found = true
+            } catch (e: Exception) {
+                SourceErrorLog.record("extractor_err", "embed=$embed err=${e.message}")
+            }
+        }
+        if (!found) SourceErrorLog.record("no_links", "data=$data")
+        return found
+    }
+}
