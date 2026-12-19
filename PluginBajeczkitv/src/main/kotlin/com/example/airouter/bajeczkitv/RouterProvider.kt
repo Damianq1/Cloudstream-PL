@@ -28,6 +28,32 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         return h
     }
 
+    private fun isNavContainer(el: org.jsoup.nodes.Element): Boolean =
+        el.parents().any { p ->
+            val cls = p.className().lowercase()
+            val tag = p.tagName().lowercase()
+            tag in listOf("nav", "header", "footer") ||
+                listOf("nav", "menu", "dropdown", "select", "breadcrumb", "footer", "sidebar").any { cls.contains(it) }
+        }
+
+    private fun extractMediaAnchors(doc: org.jsoup.nodes.Document, pageUrl: String): List<org.jsoup.nodes.Element> {
+        val baseNorm = pageUrl.trimEnd('/').lowercase()
+        val mainNorm = mainUrl.trimEnd('/').lowercase()
+        val anchors = doc.select("a[href]").filter { el ->
+            if (isNavContainer(el)) return@filter false
+            val href = el.absUrl("href").trim()
+            if (href.isBlank()) return@filter false
+            val norm = href.substringBefore("#").trimEnd('/').lowercase()
+            if (norm == baseNorm || norm == mainNorm || norm.endsWith("/online")) return@filter false
+            if (isBlockedServiceUrl(href) || !RedirectGuard.isAllowedHop(href)) return@filter false
+            val label = el.text().ifBlank { el.attr("title") }.ifBlank { el.selectFirst("img")?.attr("alt").orEmpty() }.trim()
+            if (isNavOrLegalLabel(label)) return@filter false
+            true
+        }
+        val withPoster = anchors.filter { it.selectFirst("img") != null }
+        return if (withPoster.isNotEmpty()) withPoster else anchors
+    }
+
     private fun isNavOrLegalLabel(title: String): Boolean {
         val low = title.trim().lowercase()
         if (low.length < 2) return true
@@ -76,9 +102,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val target = if (page <= 1) startUrl else "$startUrl?page=$page"
         val doc = fetchGuarded(target) ?: return newHomePageResponse(name, emptyList())
-        val rawAnchors = doc.select("a[href]")
-        val mediaAnchors = rawAnchors.filter { looksLikeMediaUrl(it.absUrl("href")) }
-        val candidateAnchors = if (mediaAnchors.size >= 4) mediaAnchors else rawAnchors
+        val candidateAnchors = extractMediaAnchors(doc, url)
         val items = candidateAnchors.mapNotNull { el ->
             val href = el.absUrl("href")
             if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }) return@mapNotNull null
@@ -124,9 +148,9 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         val entries = doc?.select("a[href]")
             ?.mapNotNull { el ->
                 val href = el.absUrl("href")
-                val text = el.text().ifBlank { el.attr("title") }.trim()
+                if (href.trimEnd('/').equals(url.trimEnd('/'), true) || href.endsWith("/online", true)) return@mapNotNull null
+                val text = el.text().ifBlank { el.attr("title") }.ifBlank { el.selectFirst("img")?.attr("alt").orEmpty() }.trim()
                 if (href.isBlank() || isBlockedServiceUrl(href) || isNavOrLegalLabel(text)) return@mapNotNull null
-                if (!looksLikeMediaUrl(href)) return@mapNotNull null
                 newEpisode(href) { this.name = text.ifBlank { "Pozycja" } }
             }
             ?.distinctBy { it.data }
