@@ -16,5 +16,275 @@
     "language": "pl",
     "status": 1,
     "iconUrl": ""
+  },
+  {
+    "name": "PluginBajeczki24",
+    "internalName": "PluginBajeczki24",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginBajeczki24.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginBajeczkitv",
+    "internalName": "PluginBajeczkitv",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginBajeczkitv.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginCdahd",
+    "internalName": "PluginCdahd",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginCdahd.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginEkino",
+    "internalName": "PluginEkino",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginEkino.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginFilman",
+    "internalName": "PluginFilman",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginFilman.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginFilmyonline",
+    "internalName": "PluginFilmyonline",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginFilmyonline.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginIitv",
+    "internalName": "PluginIitv",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginIitv.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginMaxvod",
+    "internalName": "PluginMaxvod",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginMaxvod.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginObejrzyj",
+    "internalName": "PluginObejrzyj",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginObejrzyj.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginOpenclip",
+    "internalName": "PluginOpenclip",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginOpenclip.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginSeriale",
+    "internalName": "PluginSeriale",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginSeriale.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginTelekino",
+    "internalName": "PluginTelekino",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginTelekino.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginVider",
+    "internalName": "PluginVider",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginVider.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginVirpe",
+    "internalName": "PluginVirpe",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginVirpe.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
+  },
+  {
+    "name": "PluginZaluknij",
+    "internalName": "PluginZaluknij",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginZaluknij.cs3",
+    "version": 1,
+    "description": "Independent plugin",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
   }
 ]
