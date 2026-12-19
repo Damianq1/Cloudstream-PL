@@ -635,7 +635,7 @@ class AiRouterProvider(
                     if (isSiteDead(cfg)) {
                         return@async cfg to emptyList<SearchResponse>()
                     }
-                    val doc = getDoc(cfg.base + "/", timeoutMs = 10_000L)
+                    val doc = getDoc(cfg.base + "/", timeoutMs = 10_000L, useCfInterceptor = false)
                     if (doc == null) {
                         return@async cfg to emptyList<SearchResponse>()
                     }
@@ -792,7 +792,7 @@ class AiRouterProvider(
             "${cfg.base}/"
         )
         for (url in candidates) {
-            val doc = getDoc(url, timeoutMs = 3_000L, useCfInterceptor = false) ?: continue
+            val doc = getDoc(url, timeoutMs = 8_000L, useCfInterceptor = false) ?: continue
             val links = doc.select("a[href]")
             val queryTokens = normalizeText(query).split(" ").filter { it.length >= 2 }
             val parsed = links.mapNotNull { el ->
