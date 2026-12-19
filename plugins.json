@@ -4,7 +4,7 @@
     "internalName": "AiRouterProvider",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/AiRouterProvider.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Universal AI-powered router provider",
     "authors": [
       "Damianq1"
@@ -22,7 +22,7 @@
     "internalName": "PluginBajeczki24",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginBajeczki24.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -40,7 +40,7 @@
     "internalName": "PluginBajeczkitv",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginBajeczkitv.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -58,7 +58,7 @@
     "internalName": "PluginCdahd",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginCdahd.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -76,7 +76,7 @@
     "internalName": "PluginEkino",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginEkino.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -94,7 +94,7 @@
     "internalName": "PluginFilman",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginFilman.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -112,7 +112,7 @@
     "internalName": "PluginFilmyonline",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginFilmyonline.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -130,7 +130,7 @@
     "internalName": "PluginIitv",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginIitv.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -148,7 +148,7 @@
     "internalName": "PluginMaxvod",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginMaxvod.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -166,7 +166,7 @@
     "internalName": "PluginObejrzyj",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginObejrzyj.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -184,7 +184,7 @@
     "internalName": "PluginOpenclip",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginOpenclip.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -202,7 +202,7 @@
     "internalName": "PluginSeriale",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginSeriale.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -220,7 +220,7 @@
     "internalName": "PluginTelekino",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginTelekino.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -238,7 +238,7 @@
     "internalName": "PluginVider",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginVider.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -256,7 +256,7 @@
     "internalName": "PluginVirpe",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginVirpe.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
@@ -274,7 +274,7 @@
     "internalName": "PluginZaluknij",
     "apiVersion": 1,
     "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/PluginZaluknij.cs3",
-    "version": 2,
+    "version": 1,
     "description": "Independent plugin",
     "authors": [
       "Damianq1"
