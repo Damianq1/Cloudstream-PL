@@ -37,6 +37,45 @@ object SourceSettingsDialog {
         return found.distinctBy { it.absolutePath }
     }
 
+    private fun openEmbeddedLoginWebView(context: Context, store: SourceSessionStore, onDone: () -> Unit) {
+        val loginUrl = "https://seriale.vip/logowanie"
+        val user = store.getUsername().replace("\\", "\\\\").replace("'", "\\'")
+        val pass = store.getPassword().replace("\\", "\\\\").replace("'", "\\'")
+        val webView = WebView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1200)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.userAgentString = store.getUserAgent()
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            webChromeClient = WebChromeClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    CookieManager.getInstance().flush()
+                    if (user.isNotBlank() || pass.isNotBlank()) {
+                        val js = "(function(){var u=document.querySelector('input[type=email],input[name*=login i],input[name*=user i],input[name*=mail i],input[id*=login i],input[id*=user i]');var p=document.querySelector('input[type=password]');if(u&&'$user'){u.value='$user';u.dispatchEvent(new Event('input',{bubbles:true}));u.dispatchEvent(new Event('change',{bubbles:true}));}if(p&&'$pass'){p.value='$pass';p.dispatchEvent(new Event('input',{bubbles:true}));p.dispatchEvent(new Event('change',{bubbles:true}));}})();"
+                        view?.evaluateJavascript(js, null)
+                    }
+                }
+            }
+            loadUrl(loginUrl)
+        }
+        AlertDialog.Builder(context)
+            .setTitle("WebView: seriale.vip")
+            .setView(webView)
+            .setPositiveButton("Pobierz ciastka i zamknij") { _, _ ->
+                CookieManager.getInstance().flush()
+                store.syncFromWebView()
+                webView.destroy()
+                onDone()
+            }
+            .setNegativeButton("Zamknij") { _, _ -> webView.destroy() }
+            .show()
+    }
+
     fun show(context: Context) {
         val store = SourceSessionStore(context)
 
@@ -95,12 +134,15 @@ object SourceSettingsDialog {
             text = "Zaloguj / CF w WebView"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
-                try {
-                    val i = Intent(Intent.ACTION_VIEW, Uri.parse(store.getStartUrl()))
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(i)
-                } catch (e: Exception) {
-                    SourceErrorLog.record("browser_open", e.message ?: "err")
+                openEmbeddedLoginWebView(context, store) {
+                    val fresh = store.getCookies()
+                    if (fresh.isNotBlank()) {
+                        cookieInput.setText(fresh)
+                        statusView.text = "Status: ${if (store.isLoggedIn()) "ZALOGOWANO (WebView)" else "SPRAWDŹ SESJĘ"}\nCiastka w pamięci: ${store.cookieNamesSummary()}"
+                    }
+                    Toast.makeText(context, "Zaktualizowano ciastka z WebView", Toast.LENGTH_SHORT).show()
+                }
+            
                 }
             }
         }
