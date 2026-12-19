@@ -84,14 +84,14 @@ object SourceSettingsDialog {
         val userInput = EditText(context).apply {
             hint = "Login / e-mail"
             setText(store.getUsername())
-            singleLine = true
+            setSingleLine(true)
         }
         root.addView(userInput)
 
         val passInput = EditText(context).apply {
             hint = "Hasło"
             setText(store.getPassword())
-            singleLine = true
+            setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         root.addView(passInput)
@@ -185,7 +185,7 @@ object SourceSettingsDialog {
         val startUrlInput = EditText(context).apply {
             hint = "Adres startowy (np. https://ekino.ws/)"
             setText(store.getStartUrl())
-            singleLine = true
+            setSingleLine(true)
         }
         root.addView(startUrlInput)
 
@@ -221,7 +221,7 @@ object SourceSettingsDialog {
         val refInput = EditText(context).apply {
             hint = "Referer"
             setText(store.getReferer())
-            singleLine = true
+            setSingleLine(true)
         }
         root.addView(refInput)
 
