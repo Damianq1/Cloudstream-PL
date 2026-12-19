@@ -23,7 +23,7 @@ class SerialeVipCsApi : MainAPI() {
     private val core = SerialeVipProvider()
     override var mainUrl = core.mainUrl
     override var name = "Seriale.vip"
-    override val lang = "pl"
+    override var lang = "pl"
     override val hasMainPage = true
     override val supportedTypes = setOf(TvType.TvSeries, TvType.Movie)
 
@@ -78,7 +78,7 @@ class ObejrzyjToCsApi : MainAPI() {
     private val core = ObejrzyjToProvider()
     override var mainUrl = core.mainUrl
     override var name = "Obejrzyj.to"
-    override val lang = "pl"
+    override var lang = "pl"
     override val hasMainPage = true
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
