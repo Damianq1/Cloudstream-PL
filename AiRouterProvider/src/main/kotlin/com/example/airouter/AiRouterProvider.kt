@@ -619,6 +619,10 @@ class AiRouterProvider(
             deadSites.remove(cfg.host)
             checkedSites.remove(cfg.host)
         }
+        configs.filter { it.cookie.isNotBlank() }.forEach { cfg ->
+            deadSites.remove(cfg.host)
+            checkedSites.remove(cfg.host)
+        }
         val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
 
         val siteNotices = ConcurrentHashMap<String, String>()
