@@ -105,7 +105,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         val candidateAnchors = extractMediaAnchors(doc, mainUrl)
         val items = candidateAnchors.mapNotNull { el ->
             val href = el.absUrl("href")
-            if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }) return@mapNotNull null
+            if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap", "/register", "/login", "/logout", "/account", "/category/", "/categories", "/privacy", "/terms", "/dmca", "/contact").any { href.contains(it, true) }) return@mapNotNull null
             val label = el.text().ifBlank { el.attr("title") }.ifBlank { el.attr("alt") }.trim()
             if (href.isBlank() || isBlockedServiceUrl(href) || isNavOrLegalLabel(label) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
             val title = el.attr("title").ifBlank { el.text() }.trim()
@@ -117,7 +117,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
             newMovieSearchResponse(title, href, TvType.Movie) { posterUrl = poster }
         }.distinctBy { it.url }.take(40)
         if (items.isEmpty()) SourceErrorLog.record("empty_home", "url=$target")
-        return newHomePageResponse(HomePageList(name, items), hasNext = items.isNotEmpty())
+        return newHomePageResponse(HomePageList(name, items), hasNext = page < 5 && items.size >= 12)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -125,7 +125,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         val doc = fetchGuarded("$mainUrl/?s=$encoded") ?: return emptyList()
         return doc.select("a[href]").mapNotNull { el ->
             val href = el.absUrl("href")
-            if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }) return@mapNotNull null
+            if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap", "/register", "/login", "/logout", "/account", "/category/", "/categories", "/privacy", "/terms", "/dmca", "/contact").any { href.contains(it, true) }) return@mapNotNull null
             val label = el.text().ifBlank { el.attr("title") }.ifBlank { el.attr("alt") }.trim()
             if (href.isBlank() || isBlockedServiceUrl(href) || isNavOrLegalLabel(label) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
             val title = el.attr("title").ifBlank { el.text() }.trim()
@@ -159,8 +159,9 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         val isLoginPage = doc?.selectFirst("input[type=password]") != null ||
             rawTitle.contains("logowanie", ignoreCase = true)
 
-        if (entries.isNotEmpty() && (isLoginPage || url.endsWith("/online") || url.contains("/kategoria", true))) {
-            return newTvSeriesLoadResponse(cleanTitle, url, TvType.TvSeries, entries) {
+        val cleanEntries = entries.filterNot { listOf("/register", "/login", "/category/", "/movies", "/tv-shows", "/dmca", "/privacy", "/terms", "/contact").any { bad -> it.data.contains(bad, true) } }
+        if (cleanEntries.isNotEmpty() && (isLoginPage || url.endsWith("/online") || url.contains("/kategoria", true) || url.contains("/category/", true))) {
+            return newTvSeriesLoadResponse(cleanTitle, url, TvType.TvSeries, cleanEntries) {
                 posterUrl = poster
                 this.plot = plot ?: "Wybierz pozycję z listy."
             }
