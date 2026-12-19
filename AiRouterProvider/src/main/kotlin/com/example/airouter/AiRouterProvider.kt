@@ -1047,7 +1047,7 @@ class AiRouterProvider(
             }
 
         Regex(
-            """https?://(?:www\.)?(?:voe\.|streamtape\.|filemoon\.|dood\.|d000d\.|vidoza\.|vidguard\.|mixdrop\.|upstream\.|luluvdo\.|vidneo\.|vtube\.|sbembed\.|uqload\.)[^"'\s<>\\]+""",
+            """https?://(?:www\.)?(?:voe\.|streamtape\.|filemoon\.|dood\.|d000d\.|vidoza\.|vidguard\.|mixdrop\.|upstream\.|luluvdo\.|vidneo\.|vtube\.|sbembed\.|uqload\.|vidmoly\.|vidara\.|streamin\.|vodlocker\.|filelions\.|myvidplay\.)[^"'\s<>\\]+""",
             RegexOption.IGNORE_CASE
         ).findAll(html).forEach { m ->
             candidateEmbeds.add(m.value)
