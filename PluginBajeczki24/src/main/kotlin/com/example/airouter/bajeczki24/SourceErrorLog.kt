@@ -18,4 +18,7 @@ object SourceErrorLog {
 
     @Synchronized
     fun dump(): String = entries.joinToString("\n")
+
+    @Synchronized
+    fun clear() { entries.clear() }
 }

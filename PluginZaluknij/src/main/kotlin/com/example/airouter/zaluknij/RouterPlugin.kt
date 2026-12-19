@@ -8,5 +8,8 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class RouterPlugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(RouterProvider(context.applicationContext))
+        openSettings = { ctx ->
+            SourceSettingsDialog.show(ctx)
+        }
     }
 }
