@@ -68,8 +68,11 @@ class AiRouterProvider(
         }
     }
 
-    private fun configFor(host: String): SiteConfig? =
-        configs.firstOrNull { it.host.equals(host.substringBefore(":"), true) }
+    private fun configFor(host: String): SiteConfig? {
+        val h = host.substringBefore(":").lowercase()
+        return configs.firstOrNull { it.host.equals(h, true) }
+            ?: configs.firstOrNull { h.endsWith(".${it.host.lowercase()}") }
+    }
 
     private fun cookieFor(host: String): String = configFor(host)?.cookie ?: ""
 
@@ -612,6 +615,10 @@ class AiRouterProvider(
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse? {
         if (configs.isEmpty()) return newHomePageResponse(emptyList())
+        configs.filter { it.cookie.isNotBlank() }.forEach { cfg ->
+            deadSites.remove(cfg.host)
+            checkedSites.remove(cfg.host)
+        }
         val ordered = configs.sortedByDescending { it.cookie.isNotBlank() }
 
         val siteNotices = ConcurrentHashMap<String, String>()
