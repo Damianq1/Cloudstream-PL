@@ -54,7 +54,7 @@ object SourceSettingsDialog {
         store: SourceSessionStore,
         onDone: () -> Unit
     ) {
-        val loginUrl = "$base_url/logowanie"
+        val loginUrl = "https://bajeczki.tv/logowanie"
         val user = store.getUsername().replace("\\", "\\\\").replace("'", "\\'")
         val pass = store.getPassword().replace("\\", "\\\\").replace("'", "\\'")
 
