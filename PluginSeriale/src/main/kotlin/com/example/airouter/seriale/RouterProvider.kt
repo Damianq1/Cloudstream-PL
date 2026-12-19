@@ -114,6 +114,11 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+                val blockedAuth = listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { data.contains(it, true) }
+        if (blockedAuth) {
+            SourceErrorLog.record("blocked_data_url", "data=$data")
+            return false
+        }
         val doc = fetchGuarded(data, allowExternalPlayer = true) ?: return false
         var found = false
         val embeds = LinkedHashSet<String>()

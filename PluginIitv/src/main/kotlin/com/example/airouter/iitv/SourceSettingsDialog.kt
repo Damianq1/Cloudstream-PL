@@ -8,6 +8,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.text.InputType
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.*
 import java.io.File
 import java.text.SimpleDateFormat
@@ -87,7 +92,7 @@ object SourceSettingsDialog {
 
         val authRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         val btnWebView = Button(context).apply {
-            text = "Zaloguj / CF w przeglądarce"
+            text = "Zaloguj / CF w WebView"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 try {
