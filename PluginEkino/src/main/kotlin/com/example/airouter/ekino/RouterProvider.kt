@@ -28,6 +28,12 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         return h
     }
 
+    private fun isNavOrLegalLabel(title: String): Boolean {
+        val low = title.trim().lowercase()
+        if (low.length < 2) return true
+        return listOf("home", "filmy", "seriale", "dladzieci", "dla dzieci", "listynew", "rekomendacje", "zgłoś naruszenie", "polityka prywatności", "prawa autorskie", "regulamin", "kontakt", "centrum pomocy", "logowanie", "rejestracja").any { low == it || low.startsWith("$it ") }
+    }
+
     private fun isBlockedServiceUrl(url: String): Boolean =
         listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/centrum-pomocy", "/faq", "/dmca", "/rss", "/sitemap", "/polityka-prywatnosci", "/cookies").any { url.contains(it, true) }
 
@@ -76,7 +82,8 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         val items = candidateAnchors.mapNotNull { el ->
             val href = el.absUrl("href")
             if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }) return@mapNotNull null
-            if (href.isBlank() || isBlockedServiceUrl(href) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
+            val label = el.text().ifBlank { el.attr("title") }.ifBlank { el.attr("alt") }.trim()
+            if (href.isBlank() || isBlockedServiceUrl(href) || isNavOrLegalLabel(label) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
             val title = el.attr("title").ifBlank { el.text() }.trim()
             if (title.length < 2) return@mapNotNull null
             val poster = el.selectFirst("img")?.let { img ->
@@ -95,7 +102,8 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
         return doc.select("a[href]").mapNotNull { el ->
             val href = el.absUrl("href")
             if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }) return@mapNotNull null
-            if (href.isBlank() || isBlockedServiceUrl(href) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
+            val label = el.text().ifBlank { el.attr("title") }.ifBlank { el.attr("alt") }.trim()
+            if (href.isBlank() || isBlockedServiceUrl(href) || isNavOrLegalLabel(label) || !RedirectGuard.isAllowedHop(href)) return@mapNotNull null
             val title = el.attr("title").ifBlank { el.text() }.trim()
             if (title.length < 2) return@mapNotNull null
             newMovieSearchResponse(title, href, TvType.Movie)
@@ -105,18 +113,40 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
     
     override suspend fun load(url: String): LoadResponse {
         val doc = fetchGuarded(url, allowExternalPlayer = true)
-        val title = doc?.selectFirst("meta[property=og:title]")?.attr("content")
+        val rawTitle = doc?.selectFirst("meta[property=og:title]")?.attr("content")
             ?.ifBlank { doc.title() }
             ?.ifBlank { name } ?: name
+        val cleanTitle = rawTitle.replace("Logowanie", "", ignoreCase = true).trim(' ', '-', '|', '–').ifBlank { name }
         val poster = doc?.selectFirst("meta[property=og:image]")?.attr("content")
             ?.takeIf { it.isNotBlank() && !RedirectGuard.isAdOrTracker(it) }
         val plot = doc?.selectFirst("meta[name=description]")?.attr("content")
-        return newMovieLoadResponse(title, url, TvType.Movie, url) {
+
+        val entries = doc?.select("a[href]")
+            ?.mapNotNull { el ->
+                val href = el.absUrl("href")
+                val text = el.text().ifBlank { el.attr("title") }.trim()
+                if (href.isBlank() || isBlockedServiceUrl(href) || isNavOrLegalLabel(text)) return@mapNotNull null
+                if (!looksLikeMediaUrl(href)) return@mapNotNull null
+                newEpisode(href) { this.name = text.ifBlank { "Pozycja" } }
+            }
+            ?.distinctBy { it.data }
+            .orEmpty()
+
+        val isLoginPage = doc?.selectFirst("input[type=password]") != null ||
+            rawTitle.contains("logowanie", ignoreCase = true)
+
+        if (entries.isNotEmpty() && (isLoginPage || url.endsWith("/online") || url.contains("/kategoria", true))) {
+            return newTvSeriesLoadResponse(cleanTitle, url, TvType.TvSeries, entries) {
+                posterUrl = poster
+                this.plot = plot ?: "Wybierz pozycję z listy."
+            }
+        }
+
+        return newMovieLoadResponse(cleanTitle, url, TvType.Movie, url) {
             posterUrl = poster
             this.plot = plot
         }
     }
-
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
