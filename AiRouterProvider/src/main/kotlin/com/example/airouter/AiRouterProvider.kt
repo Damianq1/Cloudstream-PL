@@ -213,7 +213,7 @@ class AiRouterProvider(
     private suspend fun getDoc(
         url: String,
         referer: String? = null,
-        timeoutMs: Long = 10_000L,
+        timeoutMs: Long = 15_000L,
         useCfInterceptor: Boolean = true
     ): org.jsoup.nodes.Document? = withTimeoutOrNull(timeoutMs) {
         httpSemaphore.withPermit {
