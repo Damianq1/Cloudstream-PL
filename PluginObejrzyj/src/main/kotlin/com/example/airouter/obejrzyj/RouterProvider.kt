@@ -227,24 +227,53 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
             return false
         }
         val doc = fetchGuarded(data, allowExternalPlayer = true) ?: return false
-        var found = false
+        var linksAdded = 0
+        val wrappedCallback: (ExtractorLink) -> Unit = { link ->
+            linksAdded++
+            callback(link)
+        }
         val embeds = LinkedHashSet<String>()
-        doc.select("iframe[src], iframe[data-src], a[href]").forEach { el ->
-            val raw = el.attr("src").ifBlank { el.attr("data-src") }.ifBlank { el.attr("href") }.trim()
-            if (raw.startsWith("http") && !RedirectGuard.isAdOrTracker(raw)) {
-                val hostPart = raw.substringAfter("://").substringBefore("/")
-                if (!hostPart.contains("obejrzyj.to", true)) embeds.add(raw)
+        val embedHints = listOf(
+            "embed", "player", "video", "stream", "filemoon", "voe", "dood", "streamtape",
+            "upstream", "luluvdo", "vidmoly", "vk.com", "ok.ru", "cda.pl", "sibnet", "uqload", "vudeo"
+        )
+        val junkExt = listOf(".css", ".js", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".woff", ".woff2", ".json", ".xml")
+
+        fun normalizeEmbed(rawIn: String): String? {
+            val raw = rawIn.trim()
+            if (raw.isBlank()) return null
+            val url = when {
+                raw.startsWith("//") -> "https:$raw"
+                raw.startsWith("http://", true) || raw.startsWith("https://", true) -> raw
+                else -> return null
+            }
+            if (RedirectGuard.isAdOrTracker(url) || isBlockedServiceUrl(url)) return null
+            val lower = url.lowercase()
+            if (junkExt.any { lower.substringBefore("?").endsWith(it) }) return null
+            val hostPart = url.substringAfter("://").substringBefore("/").lowercase()
+            if (hostPart.contains("obejrzyj.to")) return null
+            return url
+        }
+
+        doc.select("iframe[src], iframe[data-src], iframe[data-url], [data-embed], [data-link]").forEach { el ->
+            listOf("src", "data-src", "data-url", "data-embed", "data-link").forEach { attr ->
+                normalizeEmbed(el.attr(attr))?.let { embeds.add(it) }
             }
         }
-        for (embed in embeds.take(25)) {
+        doc.select("a[href]").forEach { el ->
+            val candidate = normalizeEmbed(el.attr("href")) ?: return@forEach
+            val lower = candidate.lowercase()
+            if (embedHints.any { lower.contains(it) }) embeds.add(candidate)
+        }
+
+        for (embed in embeds.take(20)) {
             try {
-                loadExtractor(embed, data, subtitleCallback, callback)
-                found = true
+                loadExtractor(embed, data, subtitleCallback, wrappedCallback)
             } catch (e: Exception) {
                 SourceErrorLog.record("extractor_err", "embed=$embed err=${e.message}")
             }
         }
-        if (!found) SourceErrorLog.record("no_links", "data=$data")
-        return found
+        if (linksAdded == 0) SourceErrorLog.record("no_links", "data=$data embeds=${embeds.size}")
+        return linksAdded > 0
     }
 }
