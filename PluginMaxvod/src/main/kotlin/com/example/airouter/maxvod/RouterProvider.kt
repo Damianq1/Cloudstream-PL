@@ -102,7 +102,7 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val target = if (page <= 1) startUrl else "$startUrl?page=$page"
         val doc = fetchGuarded(target) ?: return newHomePageResponse(name, emptyList())
-        val candidateAnchors = extractMediaAnchors(doc, url)
+        val candidateAnchors = extractMediaAnchors(doc, mainUrl)
         val items = candidateAnchors.mapNotNull { el ->
             val href = el.absUrl("href")
             if (listOf("/rejestracja", "/logowanie", "/wylogowanie", "/profil", "/materialy", "/premium", "/regulamin", "/kontakt", "/rss", "/sitemap").any { href.contains(it, true) }) return@mapNotNull null
