@@ -286,5 +286,23 @@
     "language": "pl",
     "status": 1,
     "iconUrl": ""
+  },
+  {
+    "name": "MultiSourcePlPlugin",
+    "internalName": "MultiSourcePlPlugin",
+    "apiVersion": 1,
+    "url": "https://raw.githubusercontent.com/Damianq1/Cloudstream-PL/builds/MultiSourcePlPlugin.cs3",
+    "version": 1,
+    "description": "Multi-source Polish plugin (seriale.vip, obejrzyj.to)",
+    "authors": [
+      "Damianq1"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "language": "pl",
+    "status": 1,
+    "iconUrl": ""
   }
 ]
