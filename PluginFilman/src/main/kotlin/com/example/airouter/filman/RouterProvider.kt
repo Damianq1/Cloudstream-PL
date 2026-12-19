@@ -171,35 +171,145 @@ class RouterProvider(private val appContext: Context? = null) : MainAPI() {
             this.plot = plot
         }
     }
+
+    private fun extractTokenTargets(html: String, pageUrl: String): List<Pair<String, String>> {
+        val out = linkedSetOf<Pair<String, String>>()
+        val tokenRe = Regex("link/token\\?link_id=(\\d+)&(?:amp;)?rt=([a-zA-Z0-9_-]+)")
+        tokenRe.findAll(html).forEach { m ->
+            val id = m.groupValues[1].trim()
+            val rt = m.groupValues[2].trim()
+            if (id.isNotEmpty() && rt.isNotEmpty()) out.add(id to rt)
+        }
+        val rtRe = Regex("[\"']?rt[\"']?\\s*[:=]\\s*[\"']([a-zA-Z0-9_-]{6,})[\"']")
+        val globalRt = rtRe.find(html)?.groupValues?.get(1).orEmpty()
+        if (globalRt.isNotEmpty()) {
+            val idRe = Regex("data-(?:link-id|id|link)=[\"'](\\d{4,})[\"']")
+            idRe.findAll(html).forEach { m -> out.add(m.groupValues[1] to globalRt) }
+        }
+        if (out.isEmpty()) {
+            SourceErrorLog.record("filman_tokens", "0 token pairs on $pageUrl")
+        }
+        return out.toList()
+    }
+
+    private fun extractEmbedFromTokenJson(body: String): String? {
+        val trimmed = body.trim()
+        if (trimmed.startsWith("http")) return trimmed.substringBefore('"').trim()
+        return try {
+            val obj = JSONObject(trimmed)
+            listOf("url", "link", "embed", "src", "redirect")
+                .firstNotNullOfOrNull { k -> obj.optString(k, "").takeIf { it.startsWith("http") } }
+        } catch (_: Exception) {
+            Regex("https?://[^\\s\"']+").find(trimmed)?.value
+        }
+    }
+
+    private suspend fun unwrapTmpEmbed(embedUrl: String, referer: String, headers: Map<String, String>): List<String> {
+        val targets = linkedSetOf<String>()
+        if (!embedUrl.contains("tmp-url.pro", true)) {
+            targets.add(embedUrl)
+            return targets.toList()
+        }
+        try {
+            val resp = app.get(embedUrl, headers = headers + ("Referer" to referer))
+            val finalUrl = resp.url
+            if (finalUrl.isNotBlank() && !finalUrl.contains("tmp-url.pro", true)) {
+                targets.add(finalUrl)
+            }
+            val html = resp.text
+            val hostPattern = "https?://(?:www\\.)?(?:voe\\.sx|vidmoly\\.[a-z]+|luluvdo\\.com|bysezoxexe\\.com|filemoon\\.[a-z]+|streamtape\\.[a-z]+|dood[a-z0-9.-]*\\.[a-z]+|cda\\.pl/video/[a-zA-Z0-9]+)[^\\s\"']*"
+            Regex(hostPattern).findAll(html).forEach { targets.add(it.value) }
+            val iframeRe = Regex("<iframe[^>]+src=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+            iframeRe.findAll(html).forEach { m ->
+                val u = m.groupValues[1]
+                if (u.startsWith("http") && !u.contains("tmp-url.pro", true)) targets.add(u)
+            }
+        } catch (e: Exception) {
+            SourceErrorLog.record("tmp_embed_err", "url=$embedUrl err=${e.message}")
+        }
+        if (targets.isEmpty()) targets.add(embedUrl)
+        return targets.toList()
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-                        if (isBlockedServiceUrl(data)) {
+        if (isBlockedServiceUrl(data) || data.endsWith("/404")) {
             SourceErrorLog.record("blocked_data_url", "data=$data")
             return false
         }
-        val doc = fetchGuarded(data, allowExternalPlayer = true) ?: return false
-        var found = false
-        val embeds = LinkedHashSet<String>()
-        doc.select("iframe[src], iframe[data-src], a[href]").forEach { el ->
-            val raw = el.attr("src").ifBlank { el.attr("data-src") }.ifBlank { el.attr("href") }.trim()
-            if (raw.startsWith("http") && !RedirectGuard.isAdOrTracker(raw)) {
-                val hostPart = raw.substringAfter("://").substringBefore("/")
-                if (!hostPart.contains("filman.cc", true)) embeds.add(raw)
+
+        val store = SourceSessionStore(appContext)
+        val headers = mutableMapOf(
+            "User-Agent" to store.getUserAgent(),
+            "Accept" to "application/json, text/javascript, */*; q=0.01",
+            "Accept-Language" to "pl-PL,pl;q=0.9",
+            "Referer" to data,
+            "X-Requested-With" to "XMLHttpRequest"
+        )
+        val cookies = store.getCookies()
+        if (cookies.isNotBlank()) headers["Cookie"] = cookies
+
+        val doc = fetchGuarded(data, allowExternalPlayer = true)
+        val html = doc?.outerHtml().orEmpty()
+        val rawEmbeds = linkedSetOf<String>()
+
+        doc?.select("iframe[src], [data-iframe], [data-src]")?.forEach { el ->
+            val raw = el.attr("src").ifBlank { el.attr("data-iframe") }.ifBlank { el.attr("data-src") }
+            val abs = if (raw.startsWith("http")) raw else el.absUrl("src")
+            if (abs.startsWith("http") && !abs.contains("/404") && !RedirectGuard.isAdOrTracker(abs)) {
+                rawEmbeds.add(abs)
             }
         }
-        for (embed in embeds.take(25)) {
+
+        val pairs = extractTokenTargets(html, data)
+        for ((linkId, rt) in pairs.take(12)) {
+            val tokenUrl = "$mainUrl/link/token?link_id=$linkId&rt=$rt"
             try {
-                loadExtractor(embed, data, subtitleCallback, callback)
-                found = true
+                val resp = app.get(tokenUrl, headers = headers).text
+                val embedUrl = extractEmbedFromTokenJson(resp)
+                if (!embedUrl.isNullOrBlank() && !embedUrl.contains("/404")) {
+                    rawEmbeds.add(embedUrl)
+                } else {
+                    SourceErrorLog.record("filman_token_empty", "id=$linkId body=${resp.take(120)}")
+                }
             } catch (e: Exception) {
-                SourceErrorLog.record("extractor_err", "embed=$embed err=${e.message}")
+                SourceErrorLog.record("filman_token_err", "id=$linkId err=${e.message}")
             }
         }
-        if (!found) SourceErrorLog.record("no_links", "data=$data")
-        return found
+
+        var emitted = 0
+        for (rawEmbed in rawEmbeds) {
+            val resolvedTargets = unwrapTmpEmbed(rawEmbed, data, headers)
+            for (target in resolvedTargets) {
+                val before = emitted
+                val ok = loadExtractor(target, data, subtitleCallback) { link ->
+                    emitted++
+                    callback(link)
+                }
+                if (!ok && emitted == before && target.contains("tmp-url.pro", true)) {
+                    callback(
+                        ExtractorLink(
+                            source = name,
+                            name = "$name (embed)",
+                            url = target,
+                            referer = "$mainUrl/",
+                            quality = Qualities.Unknown.value,
+                            type = ExtractorLinkType.VIDEO
+                        )
+                    )
+                    emitted++
+                }
+            }
+        }
+
+        if (emitted == 0) {
+            SourceErrorLog.record("no_links", "data=$data")
+        }
+        return emitted > 0
     }
+
 }
