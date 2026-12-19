@@ -179,7 +179,7 @@ class AiRouterProvider(
 
     private val checkedSites = ConcurrentHashMap.newKeySet<String>()
 
-    private suspend fun isSiteDead(cfg: SiteConfig): Boolean {
+    private suspend fun isSiteDead(cfg: SiteConfig): Boolean { return false
         val h = cfg.host
         if (h.isBlank() || h in deadSites) return true
         if (isSinkhole(h)) {
@@ -214,7 +214,7 @@ class AiRouterProvider(
         url: String,
         referer: String? = null,
         timeoutMs: Long = 15_000L,
-        useCfInterceptor: Boolean = true
+        useCfInterceptor: Boolean = false
     ): org.jsoup.nodes.Document? = withTimeoutOrNull(timeoutMs) {
         httpSemaphore.withPermit {
             try {
